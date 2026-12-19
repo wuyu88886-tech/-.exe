@@ -11,17 +11,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig(() => {
   ensurePwaIcons(path.resolve(__dirname, 'public'));
 
-  // 桌面 Electron 构建默认关闭 PWA，避免 Service Worker 拦截本地服务请求。
-  // 手机端需要 PWA 时，在构建环境中设置 VITE_ENABLE_PWA=true。
-  const enablePwa = process.env.VITE_ENABLE_PWA === 'true';
-
-  const plugins = [
-    react(),
-    tailwindcss(),
-  ];
-
-  if (enablePwa) {
-    plugins.push(
+  return {
+    base: './',
+    plugins: [
+      react(),
+      tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
@@ -107,13 +101,8 @@ export default defineConfig(() => {
           enabled: false,
           type: 'module',
         },
-      })
-    );
-  }
-
-  return {
-    base: './',
-    plugins,
+      }),
+    ],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
