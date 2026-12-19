@@ -35,20 +35,8 @@ jobs:
         run: |
           node -v
           npm -v
-          if (-not (Test-Path "package-lock.json")) {
-            Write-Warning "未检测到 package-lock.json，将在安装依赖时自动生成。"
-          } else {
-            $pkg = Get-Content "package.json" -Raw | ConvertFrom-Json
-            $lock = Get-Content "package-lock.json" -Raw | ConvertFrom-Json
-            Write-Host "package.json version=$($pkg.version), package-lock.json version=$($lock.version)"
-            if ($pkg.version -ne $lock.version) {
-              Write-Warning "package-lock.json 与 package.json 版本不一致，将使用 npm install 重新同步。"
-            }
-          }
-          if ((Get-Content "package.json" -Raw) -match "better-sqlite3") {
-            Write-Error "检测到原生依赖 better-sqlite3，应已替换为 Node.js 内置 node:sqlite。"
-            exit 1
-          }
+          node -e "const fs=require('fs'); const pkg=JSON.parse(fs.readFileSync('package.json','utf8')); if(pkg.dependencies?.['better-sqlite3']||pkg.devDependencies?.['better-sqlite3']){console.error('检测到原生依赖 better-sqlite3，应已替换为 Node.js 内置 node:sqlite。'); process.exit(1);} if(!fs.existsSync('package-lock.json')){console.warn('::warning::未检测到 package-lock.json，将在安装依赖时自动生成。');} else {const lock=JSON.parse(fs.readFileSync('package-lock.json','utf8')); console.log('package.json version='+pkg.version+', package-lock.json version='+lock.version); if(pkg.version!==lock.version){console.warn('::warning::package-lock.json 与 package.json 版本不一致，将使用 npm install 重新同步。');}}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 4. 安装项目依赖（npm install，无需 C++ 编译工具）
         shell: pwsh
