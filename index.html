@@ -2,39 +2,49 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>金狮TikTok采集系统 - 智能采集与主播分配管理平台</title>
-    <meta name="description" content="金狮集团旗下专业级 TikTok 直播实时采集、公会后台核验、主播分配与员工手机端跟进平台。" />
-    <meta property="og:title" content="金狮TikTok采集系统 - 智能采集与主播分配管理平台" />
-    <meta property="og:description" content="金狮集团旗下专业级 TikTok 直播实时采集、公会后台核验、主播分配与员工手机端跟进平台。" />
-    <meta property="og:type" content="website" />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#ffffff" />
-    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0f172a" />
+    <title>金狮TikTok采集系统</title>
+
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="金狮TikTok采集" />
     <meta name="goldenlion-console" content="1" />
+
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&display=swap"
+      rel="stylesheet"
+    />
   </head>
+
   <body class="bg-[#f7f8fa] text-slate-900 antialiased selection:bg-slate-900 selection:text-white">
     <div id="root"></div>
 
     <script>
-      // 清理旧版本已经注册的 Service Worker，避免桌面 Electron 继续拦截本地请求。
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', function () {
-          navigator.serviceWorker.getRegistrations().then(function (registrations) {
-            registrations.forEach(function (registration) {
-              registration.unregister();
-            });
-          }).catch(function () {});
-        });
-      }
+      // 清理旧版本已经注册的 Service Worker 和缓存，避免桌面 Electron 继续拦截本地请求
+      window.addEventListener('load', async () => {
+        try {
+          if ('serviceWorker' in navigator) {
+            const registrations = await navigator.serviceWorker.getRegistrations();
+            for (const registration of registrations) {
+              await registration.unregister();
+            }
+          }
+
+          if (window.caches) {
+            const cacheKeys = await caches.keys();
+            await Promise.all(
+              cacheKeys.map((key) => caches.delete(key))
+            );
+          }
+        } catch (error) {
+          console.warn('Service worker cleanup failed:', error);
+        }
+      });
     </script>
 
     <script type="module" src="/src/main.tsx"></script>
