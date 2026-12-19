@@ -1,0 +1,56 @@
+appId: com.goldenlion.tiktokcollector
+productName: 金狮TikTok采集与分配系统
+copyright: Copyright © 2026 GoldenLion
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - dist-server/**/*
+  - electron/**/*
+  - sql/**/*
+  - package.json
+  - "!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}"
+  - "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples}"
+  - "!**/*.map"
+
+# 原生模块与 Playwright 需要解包，避免 ASAR 只读限制
+asarUnpack:
+  - "**/node_modules/better-sqlite3/**"
+  - "**/node_modules/playwright-core/**"
+
+extraResources:
+  - from: sql/saas_licensing_schema.sql
+    to: sql/saas_licensing_schema.sql
+  - from: dist-server/goldenlion-bridge.user.js
+    to: goldenlion-bridge.user.js
+  - from: docs/WINDOWS_INSTALLER_GUIDE.md
+    to: WINDOWS_INSTALLER_GUIDE.md
+  - from: resources/chromium
+    to: chromium
+    filter:
+      - "**/*"
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: GoldenLion-TikTok-Collector-Setup-${version}.exe
+  requestedExecutionLevel: asInvoker
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  allowElevation: false
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: 金狮TikTok采集与分配系统
+  uninstallDisplayName: 金狮TikTok采集与分配系统
+  deleteAppDataOnUninstall: false
+  installerLanguages:
+    - zh_CN
+  language: 2052

@@ -1,0 +1,1 @@
+# 可选：将 Playwright Chromium (chrome-win 目录内容) 复制到此目录后执行 npm run dist:win，即可将 Chromium 直接内置进安装包。

@@ -1,0 +1,70 @@
+name: Build Windows NSIS Installer EXE
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_chromium:
+        description: '是否在安装包内直接内置 Playwright Chromium（体积会增加约 180MB）'
+        required: false
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-win:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install project dependencies
+        run: npm install
+
+      - name: Install Electron packaging tools
+        run: npm install -D electron electron-builder
+
+      - name: Prepare optional bundled Chromium
+        if: ${{ inputs.bundle_chromium != 'false' }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path resources/chromium | Out-Null
+          npx playwright-core install chromium
+          $pwRoot = Join-Path $env:LOCALAPPDATA "ms-playwright"
+          $chromeDir = Get-ChildItem -Path $pwRoot -Directory -Filter "chromium-*" | Sort-Object Name -Descending | Select-Object -First 1
+          if ($chromeDir) {
+            $winDir = Join-Path $chromeDir.FullName "chrome-win"
+            if (Test-Path $winDir) {
+              Copy-Item -Path "$winDir\*" -Destination "resources/chromium" -Recurse -Force
+            }
+          }
+
+      - name: Create empty resources/chromium placeholder if skipped
+        if: ${{ inputs.bundle_chromium == 'false' }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path resources/chromium | Out-Null
+          "skip" | Out-File -FilePath resources/chromium/.placeholder -Encoding utf8
+
+      - name: Build frontend & backend bundle
+        run: npm run build:desktop
+
+      - name: Build Windows NSIS EXE installer
+        run: npx electron-builder --win nsis --x64 --publish never
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GoldenLion-TikTok-Collector-Windows-EXE
+          path: release/*.exe
+          retention-days: 30

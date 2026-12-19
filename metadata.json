@@ -1,0 +1,8 @@
+{
+  "name": "Remix 迅捷采集器 - TikTok直播主播采集与公会查验工作台",
+  "description": "专业的TikTok直播广场主播实时采集、多维条件筛选、公会后台签约资格批量查验与高密度主播数据管理平台。",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
