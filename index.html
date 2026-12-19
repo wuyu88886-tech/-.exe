@@ -23,6 +23,20 @@
   </head>
   <body class="bg-[#f7f8fa] text-slate-900 antialiased selection:bg-slate-900 selection:text-white">
     <div id="root"></div>
+
+    <script>
+      // 清理旧版本已经注册的 Service Worker，避免桌面 Electron 继续拦截本地请求。
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function () {
+          navigator.serviceWorker.getRegistrations().then(function (registrations) {
+            registrations.forEach(function (registration) {
+              registration.unregister();
+            });
+          }).catch(function () {});
+        });
+      }
+    </script>
+
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
