@@ -38,14 +38,26 @@ jobs:
           node -e "const fs=require('fs'); const pkg=JSON.parse(fs.readFileSync('package.json','utf8')); if(pkg.dependencies?.['better-sqlite3']||pkg.devDependencies?.['better-sqlite3']){console.error('检测到原生依赖 better-sqlite3，应已替换为 Node.js 内置 node:sqlite。'); process.exit(1);} if(!fs.existsSync('package-lock.json')){console.warn('::warning::未检测到 package-lock.json，将在安装依赖时自动生成。');} else {const lock=JSON.parse(fs.readFileSync('package-lock.json','utf8')); console.log('package.json version='+pkg.version+', package-lock.json version='+lock.version); if(pkg.version!==lock.version){console.warn('::warning::package-lock.json 与 package.json 版本不一致，将使用 npm install 重新同步。');}}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: 4. 安装项目依赖（npm install，无需 C++ 编译工具）
+      - name: 4. 安装项目依赖（npm install，解决跨平台可选依赖缺失）
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release | Out-Null
+          if (Test-Path "package-lock.json") {
+            Write-Host "移除非 Windows 平台生成的 package-lock.json，避免 npm/cli#4828 丢失 @rollup/rollup-win32-x64-msvc 等可选依赖..."
+            Remove-Item -Force "package-lock.json"
+          }
           npm install --no-audit --no-fund 2>&1 | Tee-Object -FilePath "release/01-npm-install.log"
           if ($LASTEXITCODE -ne 0) {
             Write-Error "npm install 失败！"
             exit $LASTEXITCODE
+          }
+          if (-not (Test-Path "node_modules/@rollup/rollup-win32-x64-msvc")) {
+            Write-Warning "未自动安装 @rollup/rollup-win32-x64-msvc，正在显式补装..."
+            npm install --no-save @rollup/rollup-win32-x64-msvc --no-audit --no-fund 2>&1 | Tee-Object -FilePath "release/01-npm-install.log" -Append
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path "node_modules/@rollup/rollup-win32-x64-msvc")) {
+              Write-Error "补装 @rollup/rollup-win32-x64-msvc 失败！"
+              exit 1
+            }
           }
 
       - name: 5. 安装固定版本 Electron 与 electron-builder
