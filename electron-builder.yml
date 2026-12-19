@@ -16,9 +16,8 @@ files:
   - "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples}"
   - "!**/*.map"
 
-# 原生模块与 Playwright 需要解包，避免 ASAR 只读限制
+# Playwright 需要解包，避免 ASAR 只读限制（数据库使用 Node.js 内置 node:sqlite，无需原生模块解包）
 asarUnpack:
-  - "**/node_modules/better-sqlite3/**"
   - "**/node_modules/playwright-core/**"
 
 extraResources:
@@ -28,6 +27,8 @@ extraResources:
     to: goldenlion-bridge.user.js
   - from: docs/WINDOWS_INSTALLER_GUIDE.md
     to: WINDOWS_INSTALLER_GUIDE.md
+  - from: resources/icon.ico
+    to: icon.ico
   - from: resources/chromium
     to: chromium
     filter:
@@ -38,8 +39,7 @@ win:
     - target: nsis
       arch:
         - x64
-  # 若放置 resources/icon.ico，构建脚本与 GitHub Actions 会自动注入 win.icon / installerIcon / uninstallerIcon
-  # icon: resources/icon.ico
+  icon: resources/icon.ico
   artifactName: GoldenLion-TikTok-Collector-Setup-${version}.exe
   requestedExecutionLevel: asInvoker
 
@@ -53,9 +53,9 @@ nsis:
   shortcutName: 金狮TikTok采集系统
   uninstallDisplayName: 金狮TikTok采集系统
   deleteAppDataOnUninstall: false
-  # 若放置对应图标/向导图，构建脚本会自动启用：
-  # installerIcon: resources/icon.ico
-  # uninstallerIcon: resources/icon.ico
+  installerIcon: resources/icon.ico
+  uninstallerIcon: resources/icon.ico
+  # 可选向导图（若不存在不会报错；放入后由 scripts/dist-win.mjs / 工作流自动加载）：
   # installerSidebar: resources/installer-sidebar.bmp
   # installerHeader: resources/installer-header.bmp
   installerLanguages:

@@ -383,6 +383,7 @@ function registerIpcHandlers(dirs) {
 }
 
 function createMainWindow(port) {
+  const iconCandidate = path.join(getResourcesDir(), 'icon.ico');
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -390,6 +391,7 @@ function createMainWindow(port) {
     minHeight: 700,
     title: `${APP_TITLE} v${APP_VERSION}`,
     backgroundColor: '#f7f8fa',
+    ...(fs.existsSync(iconCandidate) ? { icon: iconCandidate } : {}),
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),

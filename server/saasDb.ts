@@ -1,8 +1,8 @@
-import { createRequire } from 'module';
-import type BetterSqlite3 from 'better-sqlite3';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { createCompatibleSqliteDb } from './sqliteAdapter.ts';
+import type { CompatibleSqliteDb } from './sqliteAdapter.ts';
 import type {
   AuditLogItem,
   GlobalCollectionPolicy,
@@ -24,8 +24,6 @@ import type {
   TenantTaskItem,
   UsageRecordItem,
 } from '../src/saasTypes.ts';
-
-const require = createRequire(import.meta.url);
 
 // ==================== 错误类型 ====================
 
@@ -251,74 +249,6 @@ function sanitizeFeatureFlags(raw: unknown): PlanFeatureFlags {
   };
 }
 
-function createCompatibleSqliteDb(dbPath: string): BetterSqlite3.Database {
-  try {
-    const DatabaseConstructor = require('better-sqlite3') as typeof BetterSqlite3;
-    const db = new DatabaseConstructor(dbPath);
-    db.pragma('journal_mode = WAL');
-    db.pragma('foreign_keys = ON');
-    return db;
-  } catch {
-    const nodeSqlite = require('node:sqlite') as {
-      DatabaseSync: new (filename: string) => {
-        exec: (sql: string) => void;
-        prepare: (sql: string) => {
-          get: (...args: unknown[]) => unknown;
-          all: (...args: unknown[]) => unknown[];
-          run: (...args: unknown[]) => { changes: number | bigint; lastInsertRowid: number | bigint };
-        };
-      };
-    };
-    const raw = new nodeSqlite.DatabaseSync(dbPath);
-    raw.exec('PRAGMA journal_mode = WAL;');
-    raw.exec('PRAGMA foreign_keys = ON;');
-
-    let txDepth = 0;
-    const shim = {
-      exec: (sql: string) => raw.exec(sql),
-      pragma: (stmt: string) => raw.exec(`PRAGMA ${stmt};`),
-      prepare: (sql: string) => {
-        const st = raw.prepare(sql);
-        return {
-          get: (...args: unknown[]) => st.get(...args),
-          all: (...args: unknown[]) => st.all(...args),
-          run: (...args: unknown[]) => {
-            const res = st.run(...args);
-            return {
-              changes: Number(res.changes),
-              lastInsertRowid: Number(res.lastInsertRowid),
-            };
-          },
-        };
-      },
-      transaction: <F extends (...args: never[]) => unknown>(fn: F) => {
-        return ((...args: Parameters<F>): ReturnType<F> => {
-          const isOuter = txDepth === 0;
-          txDepth += 1;
-          if (isOuter) raw.exec('BEGIN IMMEDIATE;');
-          try {
-            const out = fn(...args) as ReturnType<F>;
-            txDepth -= 1;
-            if (isOuter) raw.exec('COMMIT;');
-            return out;
-          } catch (err) {
-            txDepth -= 1;
-            if (isOuter) {
-              try {
-                raw.exec('ROLLBACK;');
-              } catch {
-                // ignore rollback failure
-              }
-            }
-            throw err;
-          }
-        }) as unknown as BetterSqlite3.Transaction<F>;
-      },
-    };
-    return shim as unknown as BetterSqlite3.Database;
-  }
-}
-
 function generateOrderNo(): string {
   const ts = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
   const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
@@ -328,7 +258,7 @@ function generateOrderNo(): string {
 // ==================== SaaS 授权与订阅数据库服务 ====================
 
 export class SaasDatabaseService {
-  private db: BetterSqlite3.Database;
+  private db: CompatibleSqliteDb;
   private schemaPath: string;
 
   constructor(dataDir: string, rootDir: string) {

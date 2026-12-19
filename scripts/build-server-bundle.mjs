@@ -23,7 +23,6 @@ async function main() {
     sourcemap: false,
     minify: false,
     external: [
-      'better-sqlite3',
       'playwright-core',
       'vite',
       '@vitejs/plugin-react',

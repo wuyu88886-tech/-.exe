@@ -1,0 +1,81 @@
+请一次性修复当前项目的 GitHub Actions 构建问题，目标是让 Windows NSIS 安装包首次完整构建成功。不要只修当前报错，要主动排查后续所有可能失败的环节。
+
+一、当前已出现的问题
+1. 缺少 package-lock.json，导致 npm ci 失败。
+2. Vite、@vitejs/plugin-react、@tailwindcss/vite、esbuild 之间存在 peer dependency 冲突。
+3. better-sqlite3 是原生模块，GitHub Windows Runner 缺少 Visual Studio C++ Build Tools，node-gyp 编译失败。
+4. 还需要检查前端构建、后端打包、Electron 主进程、资源路径、图标、Chromium 占位目录、数据库初始化和 Artifact 上传是否会失败。
+
+二、依赖与版本修复
+1. 固定一套彼此兼容的 Node.js、Vite、React 插件、Tailwind、TypeScript、Electron、electron-builder、esbuild 版本。
+2. 优先使用稳定版本，不要使用过新的大版本。
+3. 重新生成 package-lock.json，并确保 npm install 可以在 Windows 干净环境中成功。
+4. 如果继续使用 npm ci，必须保证 package-lock.json 和 package.json 完全一致；如果无法保证，则工作流使用 npm install。
+5. 不要通过 --force 或 --legacy-peer-deps 掩盖真实版本冲突，除非已经确认不会影响构建和运行。
+6. 检查是否还有其他原生模块需要编译，例如 sqlite、sharp、bcrypt、node-gyp 等；如果有，请改为无需编译的方案，或者在工作流中正确安装编译工具。
+
+三、数据库修复
+1. 优先将 better-sqlite3 替换为不需要 C++ 编译的方案，例如 Node.js 22 内置 node:sqlite，或 sql.js。
+2. 如果替换成本过高，也可以保留 better-sqlite3，但必须在 GitHub Actions 中安装 Visual Studio C++ Build Tools，并验证编译成功。
+3. 无论使用哪种方案，都要保持现有数据库表结构、字段、迁移、数据文件路径、事务、批量写入、备份和数据持久化逻辑不变。
+4. 增加统一数据库适配层，封装 prepare、run、get、all、exec、transaction、close 等方法，避免业务代码直接依赖具体驱动。
+5. 必须验证程序重启后采集记录、批次、授权状态、头像昵称和任务数据仍然存在。
+6. 如果使用 sql.js，必须实现写入后主动导出并保存到本地 SQLite 文件，不能只保存在内存中。
+
+四、前端和后端构建
+1. 检查 package.json 中所有 scripts 是否真实存在，包括前端构建、后端预编译、Electron 启动和 Windows 打包命令。
+2. 确保前端构建产物输出到 electron-builder 能读取的目录。
+3. 确保后端打包脚本生成的 dist-server/server.mjs 或实际入口文件存在。
+4. 检查 TypeScript 类型错误、未定义变量、缺失导入、路径大小写、Windows 路径分隔符和中文路径问题。
+5. 前端静态资源、SQL 文件、油猴脚本、说明文档、头像存储目录和默认配置都必须被正确打包。
+6. 对需要运行时写入的目录，例如 data、avatars、logs、recordings，不能打包到只读的 Program Files；应使用 app.getPath('userData') 或可写的数据目录。
+
+五、Electron 和安装包
+1. 检查 electron-builder.yml 中的 productName、appId、version、copyright、files、extraResources、directories、nsis 和 artifactName。
+2. 软件名称统一为“金狮TikTok采集系统”。
+3. 图标使用 resources/icon.ico；如果只有 public/pwa-512x512.png 或 icon.svg，请生成多尺寸 ICO，包括 16、32、48、64、128、256。
+4. 检查安装向导图片路径，若没有 installer-header.bmp 和 installer-sidebar.bmp，不要让 electron-builder 因缺失资源失败；可以移除可选图片配置或生成占位资源。
+5. 确认 NSIS 支持自定义安装目录、桌面快捷方式、开始菜单快捷方式、安装和卸载。
+6. Chromium 如果不内置，应允许首次启动时检测系统 Chrome/Edge 或下载浏览器；不要因为 resources/chromium 为空而导致构建失败。
+7. 最终 EXE 文件名建议为：
+GoldenLion-TikTok-Collector-Setup-1.0.0.exe
+
+六、GitHub Actions
+1. 工作流必须支持 workflow_dispatch 手动运行。
+2. 使用稳定的 Node.js 版本，优先 Node.js 20 或 22，并与 Electron 内置 Node 版本兼容。
+3. 工作流步骤应包括：
+   - checkout；
+   - setup-node；
+   - 安装依赖；
+   - 生成或校验 package-lock.json；
+   - 前端构建；
+   - 后端打包；
+   - 数据库和资源检查；
+   - electron-builder 打包；
+   - 校验 EXE 是否存在；
+   - 上传 Artifacts。
+4. 每一步都要设置清晰的中文名称，方便定位失败。
+5. 上传 Artifacts 时必须包含最终 EXE，最好同时包含 ZIP、日志和版本信息。
+6. 不要让工作流在依赖安装、资源复制、数据库初始化或 EXE 文件检查阶段静默失败。
+7. 如果某个步骤允许跳过，必须明确输出警告，不能把未生成的 EXE 当作成功。
+
+七、功能保护
+1. 不要重写主播采集、榜单解析、批次分配、油猴脚本通信、浏览器自动化、授权订阅、设备绑定、心跳、到期停用、头像昵称和历史记录功能。
+2. 只做依赖兼容、数据库适配、资源路径、构建配置、安装包和错误处理修复。
+3. 保持现有 API 路径、请求参数、响应结构、数据库字段和前端业务流程不变；如必须变更，要列出兼容方案。
+4. 头像上传继续限制 JPG、JPEG、PNG、WebP，校验真实文件类型和大小，使用随机文件名，并保存到可写目录。
+
+八、验证要求
+1. 请尽可能在当前环境完成以下验证：
+   - npm install 成功；
+   - 前端构建成功；
+   - 后端打包成功；
+   - 数据库初始化和基础读写成功；
+   - Electron 配置和资源路径检查成功；
+   - electron-builder 能生成 Windows NSIS EXE。
+2. 如果当前 Linux 环境不能生成 Windows EXE，也要确保所有前置步骤通过，并保证 GitHub Actions 可以在 Windows Runner 上完成。
+3. 输出每个失败点对应的修复文件、修改原因和验证结果。
+4. 生成一份提交说明和需要同步到 GitHub 的文件清单。
+5. 如果可以直接提交，请提交到 main 分支；如果不能提交，请提供完整文件内容、补丁或 ZIP。
+
+最终目标：用户点击 Run workflow 后，工作流能够一次执行完成，并在 Artifacts 中下载到可安装的 GoldenLion-TikTok-Collector-Setup-1.0.0.exe。

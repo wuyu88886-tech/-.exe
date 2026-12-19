@@ -6,11 +6,11 @@ on:
       bundle_chromium:
         description: '是否在安装包内直接内置 Playwright Chromium（体积会增加约 180MB）'
         required: false
-        default: 'true'
+        default: 'false'
         type: choice
         options:
-          - 'true'
           - 'false'
+          - 'true'
   push:
     tags:
       - 'v*'
@@ -18,83 +18,195 @@ on:
 jobs:
   build-win:
     runs-on: windows-latest
+    env:
+      ELECTRON_VERSION: '35.7.5'
+      ELECTRON_BUILDER_VERSION: '25.1.8'
     steps:
-      - name: Checkout repository
+      - name: 1. 检出项目代码
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: 2. 安装并固定 Node.js 22 环境
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: Install project dependencies
-        run: npm install --no-audit --no-fund
+      - name: 3. 校验 package.json 与 package-lock.json
+        shell: pwsh
+        run: |
+          node -v
+          npm -v
+          if (-not (Test-Path "package-lock.json")) {
+            Write-Warning "未检测到 package-lock.json，将在安装依赖时自动生成。"
+          } else {
+            $pkg = Get-Content "package.json" -Raw | ConvertFrom-Json
+            $lock = Get-Content "package-lock.json" -Raw | ConvertFrom-Json
+            Write-Host "package.json version=$($pkg.version), package-lock.json version=$($lock.version)"
+            if ($pkg.version -ne $lock.version) {
+              Write-Warning "package-lock.json 与 package.json 版本不一致，将使用 npm install 重新同步。"
+            }
+          }
+          if ((Get-Content "package.json" -Raw) -match "better-sqlite3") {
+            Write-Error "检测到原生依赖 better-sqlite3，应已替换为 Node.js 内置 node:sqlite。"
+            exit 1
+          }
 
-      - name: Install Electron packaging tools
-        run: npm install -D electron electron-builder --no-audit --no-fund
+      - name: 4. 安装项目依赖（npm install，无需 C++ 编译工具）
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          npm install --no-audit --no-fund 2>&1 | Tee-Object -FilePath "release/01-npm-install.log"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "npm install 失败！"
+            exit $LASTEXITCODE
+          }
 
-      - name: Prepare optional bundled Chromium
-        if: ${{ inputs.bundle_chromium != 'false' }}
+      - name: 5. 安装固定版本 Electron 与 electron-builder
+        shell: pwsh
+        run: |
+          npm install -D --no-save "electron@$env:ELECTRON_VERSION" "electron-builder@$env:ELECTRON_BUILDER_VERSION" --no-audit --no-fund 2>&1 | Tee-Object -FilePath "release/02-electron-install.log"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Electron 打包工具安装失败！"
+            exit $LASTEXITCODE
+          }
+
+      - name: 6. 准备程序图标与 Chromium 资源目录
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path resources/chromium | Out-Null
-          npx playwright-core install chromium
-          $pwRoot = Join-Path $env:LOCALAPPDATA "ms-playwright"
-          $chromeDir = Get-ChildItem -Path $pwRoot -Directory -Filter "chromium-*" | Sort-Object Name -Descending | Select-Object -First 1
-          if ($chromeDir) {
+          if (-not (Test-Path "resources/icon.ico")) {
+            Write-Warning "未找到 resources/icon.ico，尝试从 public/pwa-512x512.png 自动生成多尺寸 ICO..."
+            npm run generate:icon
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path "resources/icon.ico")) {
+              Write-Error "生成 resources/icon.ico 失败！"
+              exit 1
+            }
+          } else {
+            Write-Host "已检测到多尺寸图标：resources/icon.ico"
+          }
+          if ("${{ inputs.bundle_chromium }}" -eq "true") {
+            Write-Host "正在下载并内置 Playwright Chromium..."
+            npx playwright-core install chromium
+            if ($LASTEXITCODE -ne 0) {
+              Write-Error "下载 Playwright Chromium 失败！"
+              exit $LASTEXITCODE
+            }
+            $pwRoot = Join-Path $env:LOCALAPPDATA "ms-playwright"
+            $chromeDir = Get-ChildItem -Path $pwRoot -Directory -Filter "chromium-*" | Sort-Object Name -Descending | Select-Object -First 1
+            if (-not $chromeDir) {
+              Write-Error "未在 $pwRoot 找到已下载的 Chromium 目录！"
+              exit 1
+            }
             $winDir = Join-Path $chromeDir.FullName "chrome-win"
-            if (Test-Path $winDir) {
-              Copy-Item -Path "$winDir\*" -Destination "resources/chromium" -Recurse -Force
+            if (-not (Test-Path $winDir)) {
+              Write-Error "未找到 $winDir！"
+              exit 1
+            }
+            Copy-Item -Path "$winDir\*" -Destination "resources/chromium" -Recurse -Force
+          } else {
+            Write-Warning "未勾选内置 Chromium；用户首次启动时将自动检测系统 Chrome/Edge 或允许手动选择。"
+            if (-not (Get-ChildItem -Path "resources/chromium" -Force)) {
+              "placeholder" | Out-File -FilePath "resources/chromium/.gitkeep" -Encoding utf8
             }
           }
 
-      - name: Create empty resources/chromium placeholder if skipped
-        if: ${{ inputs.bundle_chromium == 'false' }}
+      - name: 7. 构建前端产物（vite build）
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path resources/chromium | Out-Null
-          "skip" | Out-File -FilePath resources/chromium/.placeholder -Encoding utf8
-
-      - name: Build frontend & backend bundle
-        run: npm run build:desktop
-
-      - name: Build Windows NSIS EXE installer
-        shell: pwsh
-        run: |
-          $extraArgs = @("--win", "nsis", "--x64", "--publish", "never")
-          if (Test-Path "resources/icon.ico") {
-            Write-Host "Found resources/icon.ico -> applying custom EXE, shortcut, installer & uninstaller icons."
-            $extraArgs += "-c.win.icon=resources/icon.ico"
-            $extraArgs += "-c.nsis.installerIcon=resources/icon.ico"
-            $extraArgs += "-c.nsis.uninstallerIcon=resources/icon.ico"
-          } else {
-            Write-Host "Notice: resources/icon.ico not found; building with default icon."
-          }
-          if (Test-Path "resources/installer-sidebar.bmp") {
-            $extraArgs += "-c.nsis.installerSidebar=resources/installer-sidebar.bmp"
-          }
-          if (Test-Path "resources/installer-header.bmp") {
-            $extraArgs += "-c.nsis.installerHeader=resources/installer-header.bmp"
-          }
-          npx electron-builder @extraArgs
-
-      - name: Print final EXE artifact filename
-        shell: pwsh
-        run: |
-          $exes = Get-ChildItem -Path release -Filter "*.exe" -ErrorAction SilentlyContinue
-          if (-not $exes) {
-            Write-Error "No EXE installer found in release/!"
+          npm run build 2>&1 | Tee-Object -FilePath "release/03-frontend-build.log"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "dist/index.html")) {
+            Write-Error "前端构建失败或未产出 dist/index.html！"
             exit 1
           }
-          foreach ($f in $exes) {
-            $mb = [math]::Round($f.Length / 1MB, 2)
-            Write-Host "FINAL_EXE=$($f.Name) ($mb MB)"
+
+      - name: 8. 预编译后端并导出 SQL 与油猴脚本
+        shell: pwsh
+        run: |
+          npm run build:server 2>&1 | Tee-Object -FilePath "release/04-server-build.log"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "dist-server/server.mjs")) {
+            Write-Error "后端预编译失败或未产出 dist-server/server.mjs！"
+            exit 1
           }
 
-      - name: Upload installer artifact
+      - name: 9. 运行数据库（node:sqlite）与打包资源自检
+        shell: pwsh
+        run: |
+          npm run verify:desktop 2>&1 | Tee-Object -FilePath "release/05-verify-desktop.log"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "数据库初始化或打包资源自检未通过！"
+            exit $LASTEXITCODE
+          }
+
+      - name: 10. 使用 electron-builder 构建 Windows NSIS 安装包
+        shell: pwsh
+        run: |
+          $ebArgs = @("electron-builder", "--win", "nsis", "--x64", "--publish", "never")
+          if (Test-Path "resources/installer-sidebar.bmp") {
+            $ebArgs += "-c.nsis.installerSidebar=resources/installer-sidebar.bmp"
+          } else {
+            Write-Warning "未提供可选向导侧图 resources/installer-sidebar.bmp，使用 NSIS 默认界面。"
+          }
+          if (Test-Path "resources/installer-header.bmp") {
+            $ebArgs += "-c.nsis.installerHeader=resources/installer-header.bmp"
+          } else {
+            Write-Warning "未提供可选向导顶图 resources/installer-header.bmp，使用 NSIS 默认界面。"
+          }
+          npx @ebArgs 2>&1 | Tee-Object -FilePath "release/06-electron-builder.log"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "electron-builder 打包失败！"
+            exit $LASTEXITCODE
+          }
+
+      - name: 11. 校验 EXE 安装包并生成版本信息与补充压缩包
+        shell: pwsh
+        run: |
+          $exes = Get-ChildItem -Path "release" -Filter "*.exe" -ErrorAction SilentlyContinue
+          if (-not $exes -or $exes.Count -eq 0) {
+            Write-Error "未在 release 目录找到生成的 EXE 安装包！"
+            exit 1
+          }
+          $exe = $exes[0]
+          $sizeMb = [math]::Round($exe.Length / 1MB, 2)
+          $hash = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash
+          $pkg = Get-Content "package.json" -Raw | ConvertFrom-Json
+          @(
+            "产品名称: $($pkg.productName)"
+            "版本号: $($pkg.version)"
+            "版权信息: $($pkg.copyright)"
+            "EXE 文件名: $($exe.Name)"
+            "文件大小: $sizeMb MB ($($exe.Length) bytes)"
+            "SHA256: $hash"
+            "Node.js: $(node -v)"
+            "Electron: $env:ELECTRON_VERSION"
+            "electron-builder: $env:ELECTRON_BUILDER_VERSION"
+            "构建时间(UTC): $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss'))"
+            "内置 Chromium: ${{ inputs.bundle_chromium }}"
+          ) | Out-File -FilePath "release/version-info.txt" -Encoding utf8
+          Write-Host "FINAL_EXE=$($exe.Name) ($sizeMb MB) SHA256=$hash"
+
+          # 生成包含 EXE、说明文档、油猴脚本与版本信息的补充 ZIP
+          $zipStaging = "release/_zip_staging"
+          New-Item -ItemType Directory -Force -Path $zipStaging | Out-Null
+          Copy-Item $exe.FullName -Destination $zipStaging
+          Copy-Item "release/version-info.txt" -Destination $zipStaging
+          if (Test-Path "dist-server/goldenlion-bridge.user.js") {
+            Copy-Item "dist-server/goldenlion-bridge.user.js" -Destination $zipStaging
+          }
+          if (Test-Path "docs/WINDOWS_INSTALLER_GUIDE.md") {
+            Copy-Item "docs/WINDOWS_INSTALLER_GUIDE.md" -Destination $zipStaging
+          }
+          $zipName = "release/GoldenLion-TikTok-Collector-Setup-$($pkg.version)-bundle.zip"
+          Compress-Archive -Path "$zipStaging\*" -DestinationPath $zipName -Force
+          Remove-Item -Path $zipStaging -Recurse -Force
+
+      - name: 12. 上传 Artifacts（EXE、ZIP、日志、版本信息）
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: GoldenLion-TikTok-Collector-Windows-EXE
-          path: release/*.exe
-          if-no-files-found: error
+          path: |
+            release/*.exe
+            release/*.zip
+            release/*.log
+            release/version-info.txt
+          if-no-files-found: warn
           retention-days: 30

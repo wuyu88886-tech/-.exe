@@ -12,11 +12,20 @@ var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require
   if (typeof require !== "undefined") return require.apply(this, arguments);
   throw Error('Dynamic require of "' + x + '" is not supported');
 });
-var __esm = (fn, res) => function __init() {
-  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+var __esm = (fn, res, err) => function __init() {
+  if (err) throw err[0];
+  try {
+    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+  } catch (e) {
+    throw err = [e], e;
+  }
 };
 var __commonJS = (cb, mod) => function __require2() {
-  return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  try {
+    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  } catch (e) {
+    throw mod = 0, e;
+  }
 };
 var __export = (target, all) => {
   for (var name in all)
@@ -15688,7 +15697,7 @@ var require_shams = __commonJS({
         return true;
       }
       var obj = {};
-      var sym = Symbol("test");
+      var sym = /* @__PURE__ */ Symbol("test");
       var symObj = Object(sym);
       if (typeof sym === "string") {
         return false;
@@ -15747,7 +15756,7 @@ var require_has_symbols = __commonJS({
       if (typeof origSymbol("foo") !== "symbol") {
         return false;
       }
-      if (typeof Symbol("bar") !== "symbol") {
+      if (typeof /* @__PURE__ */ Symbol("bar") !== "symbol") {
         return false;
       }
       return hasSymbolSham();
@@ -16004,7 +16013,7 @@ var require_get_intrinsic = __commonJS({
     var throwTypeError = function() {
       throw new $TypeError();
     };
-    var ThrowTypeError = $gOPD ? function() {
+    var ThrowTypeError = $gOPD ? (function() {
       try {
         arguments.callee;
         return throwTypeError;
@@ -16015,7 +16024,7 @@ var require_get_intrinsic = __commonJS({
           return throwTypeError;
         }
       }
-    }() : throwTypeError;
+    })() : throwTypeError;
     var hasSymbols = require_has_symbols()();
     var getProto = require_get_proto();
     var $ObjectGPO = require_Object_getPrototypeOf();
@@ -16279,7 +16288,7 @@ var require_get_intrinsic = __commonJS({
             if (!allowMissing) {
               throw new $TypeError("base intrinsic for " + name + " exists, but the property is not available.");
             }
-            return void 0;
+            return void undefined2;
           }
           if ($gOPD && i + 1 >= parts.length) {
             var desc = $gOPD(value, part);
@@ -16555,13 +16564,13 @@ var require_utils = __commonJS({
     var getConflictIndex = function getConflictIndex2(obj) {
       return conflictChannel.get(obj);
     };
-    var hexTable = function() {
+    var hexTable = (function() {
       var array = [];
       for (var i = 0; i < 256; ++i) {
         array[array.length] = "%" + ((i < 16 ? "0" : "") + i.toString(16)).toUpperCase();
       }
       return array;
-    }();
+    })();
     var compactQueue = function compactQueue2(queue) {
       while (queue.length > 1) {
         var item = queue.pop();
@@ -18457,11 +18466,17 @@ var require_parseurl = __commonJS({
             }
             break;
           case 9:
+          /* \t */
           case 10:
+          /* \n */
           case 12:
+          /* \f */
           case 13:
+          /* \r */
           case 32:
+          /*    */
           case 35:
+          /* #  */
           case 160:
           case 65279:
             return parse(str);
@@ -21640,7 +21655,7 @@ var require_ipaddr = __commonJS({
         }
         return defaultName;
       };
-      ipaddr.IPv4 = function() {
+      ipaddr.IPv4 = (function() {
         function IPv4(octets) {
           var k, len, octet;
           if (octets.length !== 4) {
@@ -21725,7 +21740,7 @@ var require_ipaddr = __commonJS({
           return 32 - cidr;
         };
         return IPv4;
-      }();
+      })();
       ipv4Part = "(0?\\d+|0x[a-f0-9]+)";
       ipv4Regexes = {
         fourOctet: new RegExp("^" + ipv4Part + "\\." + ipv4Part + "\\." + ipv4Part + "\\." + ipv4Part + "$", "i"),
@@ -21741,7 +21756,7 @@ var require_ipaddr = __commonJS({
           }
         };
         if (match = string.match(ipv4Regexes.fourOctet)) {
-          return function() {
+          return (function() {
             var k, len, ref, results;
             ref = match.slice(1, 6);
             results = [];
@@ -21750,25 +21765,25 @@ var require_ipaddr = __commonJS({
               results.push(parseIntAuto(part));
             }
             return results;
-          }();
+          })();
         } else if (match = string.match(ipv4Regexes.longValue)) {
           value = parseIntAuto(match[1]);
           if (value > 4294967295 || value < 0) {
             throw new Error("ipaddr: address outside defined range");
           }
-          return function() {
+          return (function() {
             var k, results;
             results = [];
             for (shift = k = 0; k <= 24; shift = k += 8) {
               results.push(value >> shift & 255);
             }
             return results;
-          }().reverse();
+          })().reverse();
         } else {
           return null;
         }
       };
-      ipaddr.IPv6 = function() {
+      ipaddr.IPv6 = (function() {
         function IPv6(parts, zoneId) {
           var i, k, l, len, part, ref;
           if (parts.length === 16) {
@@ -21828,7 +21843,7 @@ var require_ipaddr = __commonJS({
         };
         IPv6.prototype.toNormalizedString = function() {
           var addr, part, suffix;
-          addr = function() {
+          addr = (function() {
             var k, len, ref, results;
             ref = this.parts;
             results = [];
@@ -21837,7 +21852,7 @@ var require_ipaddr = __commonJS({
               results.push(part.toString(16));
             }
             return results;
-          }.call(this).join(":");
+          }).call(this).join(":");
           suffix = "";
           if (this.zoneId) {
             suffix = "%" + this.zoneId;
@@ -21846,7 +21861,7 @@ var require_ipaddr = __commonJS({
         };
         IPv6.prototype.toFixedLengthString = function() {
           var addr, part, suffix;
-          addr = function() {
+          addr = (function() {
             var k, len, ref, results;
             ref = this.parts;
             results = [];
@@ -21855,7 +21870,7 @@ var require_ipaddr = __commonJS({
               results.push(part.toString(16).padStart(4, "0"));
             }
             return results;
-          }.call(this).join(":");
+          }).call(this).join(":");
           suffix = "";
           if (this.zoneId) {
             suffix = "%" + this.zoneId;
@@ -21940,7 +21955,7 @@ var require_ipaddr = __commonJS({
           return 128 - cidr;
         };
         return IPv6;
-      }();
+      })();
       ipv6Part = "(?:[0-9a-f]+::?)+";
       zoneIndex = "%[0-9a-z]{1,}";
       ipv6Regexes = {
@@ -21984,7 +21999,7 @@ var require_ipaddr = __commonJS({
         if (string[string.length - 1] === ":") {
           string = string.slice(0, -1);
         }
-        parts = function() {
+        parts = (function() {
           var k, len, ref, results;
           ref = string.split(":");
           results = [];
@@ -21993,7 +22008,7 @@ var require_ipaddr = __commonJS({
             results.push(parseInt(part, 16));
           }
           return results;
-        }();
+        })();
         return {
           parts,
           zoneId
@@ -23869,6 +23884,7 @@ var require_response = __commonJS({
         chunk = statuses.message[chunk];
       }
       switch (typeof chunk) {
+        // string defaulting to html
         case "string":
           if (!this.get("Content-Type")) {
             this.type("html");
@@ -24331,6 +24347,7 @@ var require_response = __commonJS({
               return "\\u003e";
             case 38:
               return "\\u0026";
+            /* istanbul ignore next: unreachable default */
             default:
               return c;
           }
@@ -24536,10 +24553,10 @@ var require_constants = __commonJS({
       EMPTY_BUFFER: Buffer.alloc(0),
       GUID: "258EAFA5-E914-47DA-95CA-C5AB0DC85B11",
       hasBlob,
-      kForOnEventAttribute: Symbol("kIsForOnEventAttribute"),
-      kListener: Symbol("kListener"),
-      kStatusCode: Symbol("status-code"),
-      kWebSocket: Symbol("websocket"),
+      kForOnEventAttribute: /* @__PURE__ */ Symbol("kIsForOnEventAttribute"),
+      kListener: /* @__PURE__ */ Symbol("kListener"),
+      kStatusCode: /* @__PURE__ */ Symbol("status-code"),
+      kWebSocket: /* @__PURE__ */ Symbol("websocket"),
       NOOP: () => {
       }
     };
@@ -24635,8 +24652,8 @@ var require_buffer_util = __commonJS({
 var require_limiter = __commonJS({
   "node_modules/ws/lib/limiter.js"(exports, module) {
     "use strict";
-    var kDone = Symbol("kDone");
-    var kRun = Symbol("kRun");
+    var kDone = /* @__PURE__ */ Symbol("kDone");
+    var kRun = /* @__PURE__ */ Symbol("kRun");
     var Limiter = class {
       /**
        * Creates a new `Limiter`.
@@ -24691,11 +24708,11 @@ var require_permessage_deflate = __commonJS({
     var { kStatusCode } = require_constants();
     var FastBuffer = Buffer[Symbol.species];
     var TRAILER = Buffer.from([0, 0, 255, 255]);
-    var kPerMessageDeflate = Symbol("permessage-deflate");
-    var kTotalLength = Symbol("total-length");
-    var kCallback = Symbol("callback");
-    var kBuffers = Symbol("buffers");
-    var kError = Symbol("error");
+    var kPerMessageDeflate = /* @__PURE__ */ Symbol("permessage-deflate");
+    var kTotalLength = /* @__PURE__ */ Symbol("total-length");
+    var kCallback = /* @__PURE__ */ Symbol("callback");
+    var kBuffers = /* @__PURE__ */ Symbol("buffers");
+    var kError = /* @__PURE__ */ Symbol("error");
     var zlibLimiter;
     var PerMessageDeflate2 = class {
       /**
@@ -25901,7 +25918,7 @@ var require_sender = __commonJS({
     var { EMPTY_BUFFER, kWebSocket, NOOP } = require_constants();
     var { isBlob, isValidStatusCode } = require_validation();
     var { mask: applyMask, toBuffer } = require_buffer_util();
-    var kByteLength = Symbol("kByteLength");
+    var kByteLength = /* @__PURE__ */ Symbol("kByteLength");
     var maskBuffer = Buffer.alloc(4);
     var RANDOM_POOL_SIZE = 8 * 1024;
     var randomPool;
@@ -26389,14 +26406,14 @@ var require_event_target = __commonJS({
   "node_modules/ws/lib/event-target.js"(exports, module) {
     "use strict";
     var { kForOnEventAttribute, kListener } = require_constants();
-    var kCode = Symbol("kCode");
-    var kData = Symbol("kData");
-    var kError = Symbol("kError");
-    var kMessage = Symbol("kMessage");
-    var kReason = Symbol("kReason");
-    var kTarget = Symbol("kTarget");
-    var kType = Symbol("kType");
-    var kWasClean = Symbol("kWasClean");
+    var kCode = /* @__PURE__ */ Symbol("kCode");
+    var kData = /* @__PURE__ */ Symbol("kData");
+    var kError = /* @__PURE__ */ Symbol("kError");
+    var kMessage = /* @__PURE__ */ Symbol("kMessage");
+    var kReason = /* @__PURE__ */ Symbol("kReason");
+    var kTarget = /* @__PURE__ */ Symbol("kTarget");
+    var kType = /* @__PURE__ */ Symbol("kType");
+    var kWasClean = /* @__PURE__ */ Symbol("kWasClean");
     var Event2 = class {
       /**
        * Create a new `Event`.
@@ -26798,7 +26815,7 @@ var require_websocket = __commonJS({
     } = require_event_target();
     var { format, parse } = require_extension();
     var { toBuffer } = require_buffer_util();
-    var kAborted = Symbol("kAborted");
+    var kAborted = /* @__PURE__ */ Symbol("kAborted");
     var protocolVersions = [8, 13];
     var readyStates = ["CONNECTING", "OPEN", "CLOSING", "CLOSED"];
     var subprotocolRegex = /^[!#$%&'*+\-.0-9A-Z^_`|a-z~]+$/;
@@ -28224,72 +28241,80 @@ var require_websocket_server = __commonJS({
   }
 });
 
+// server/sqliteAdapter.ts
+import { createRequire } from "module";
+function normalizeSqlParams(args) {
+  return args.map((arg) => arg === void 0 ? null : arg);
+}
+function createCompatibleSqliteDb(dbPath) {
+  const nodeSqlite = require2("node:sqlite");
+  const raw = new nodeSqlite.DatabaseSync(dbPath);
+  raw.exec("PRAGMA journal_mode = WAL;");
+  raw.exec("PRAGMA foreign_keys = ON;");
+  raw.exec("PRAGMA busy_timeout = 5000;");
+  let txDepth = 0;
+  return {
+    exec: (sql) => raw.exec(sql),
+    pragma: (stmt) => raw.exec(`PRAGMA ${stmt};`),
+    prepare: (sql) => {
+      const st = raw.prepare(sql);
+      return {
+        get: (...args) => st.get(...normalizeSqlParams(args)),
+        all: (...args) => st.all(...normalizeSqlParams(args)),
+        run: (...args) => {
+          const res = st.run(...normalizeSqlParams(args));
+          return {
+            changes: Number(res.changes),
+            lastInsertRowid: Number(res.lastInsertRowid)
+          };
+        }
+      };
+    },
+    transaction: (fn) => {
+      return ((...args) => {
+        const isOuter = txDepth === 0;
+        txDepth += 1;
+        if (isOuter) raw.exec("BEGIN IMMEDIATE;");
+        try {
+          const out = fn(...args);
+          txDepth -= 1;
+          if (isOuter) raw.exec("COMMIT;");
+          return out;
+        } catch (err) {
+          txDepth -= 1;
+          if (isOuter) {
+            try {
+              raw.exec("ROLLBACK;");
+            } catch {
+            }
+          }
+          throw err;
+        }
+      });
+    },
+    close: () => {
+      if (typeof raw.close === "function") {
+        raw.close();
+      }
+    }
+  };
+}
+var require2;
+var init_sqliteAdapter = __esm({
+  "server/sqliteAdapter.ts"() {
+    require2 = createRequire(import.meta.url);
+  }
+});
+
 // server/dispatchDb.ts
 var dispatchDb_exports = {};
 __export(dispatchDb_exports, {
   DispatchDatabaseService: () => DispatchDatabaseService,
   formatDateTimeText: () => formatDateTimeText
 });
-import { createRequire } from "module";
 import crypto3 from "crypto";
 import fs4 from "fs";
 import path4 from "path";
-function createCompatibleSqliteDb(dbPath) {
-  try {
-    const DatabaseConstructor = require2("better-sqlite3");
-    const db = new DatabaseConstructor(dbPath);
-    db.pragma("journal_mode = WAL");
-    db.pragma("foreign_keys = ON");
-    return db;
-  } catch {
-    const nodeSqlite = require2("node:sqlite");
-    const raw = new nodeSqlite.DatabaseSync(dbPath);
-    raw.exec("PRAGMA journal_mode = WAL;");
-    raw.exec("PRAGMA foreign_keys = ON;");
-    let txDepth = 0;
-    const shim = {
-      exec: (sql) => raw.exec(sql),
-      pragma: (stmt) => raw.exec(`PRAGMA ${stmt};`),
-      prepare: (sql) => {
-        const st = raw.prepare(sql);
-        return {
-          get: (...args) => st.get(...args),
-          all: (...args) => st.all(...args),
-          run: (...args) => {
-            const res = st.run(...args);
-            return {
-              changes: Number(res.changes),
-              lastInsertRowid: Number(res.lastInsertRowid)
-            };
-          }
-        };
-      },
-      transaction: (fn) => {
-        return (...args) => {
-          const isOuter = txDepth === 0;
-          txDepth += 1;
-          if (isOuter) raw.exec("BEGIN IMMEDIATE;");
-          try {
-            const out = fn(...args);
-            txDepth -= 1;
-            if (isOuter) raw.exec("COMMIT;");
-            return out;
-          } catch (err) {
-            txDepth -= 1;
-            if (isOuter) {
-              try {
-                raw.exec("ROLLBACK;");
-              } catch {
-              }
-            }
-            throw err;
-          }
-        };
-      }
-    };
-    return shim;
-  }
-}
 function pad2(n) {
   return String(n).padStart(2, "0");
 }
@@ -28319,10 +28344,10 @@ function verifyPassword(password, storedHash) {
     return false;
   }
 }
-var require2, DEFAULT_INVITE_SCRIPT, DispatchDatabaseService;
+var DEFAULT_INVITE_SCRIPT, DispatchDatabaseService;
 var init_dispatchDb = __esm({
   "server/dispatchDb.ts"() {
-    require2 = createRequire(import.meta.url);
+    init_sqliteAdapter();
     DEFAULT_INVITE_SCRIPT = "Hello @{unique_id} ({nickname})! We noticed your awesome TikTok LIVE streams and would love to invite you to join our official TikTok LIVE Agency \u2014 zero fee share deduction, 1-on-1 traffic support & bonus campaigns. Check your TikTok LIVE Backstage invitation or DM us!";
     DispatchDatabaseService = class {
       constructor(dataDir) {
@@ -30182,7 +30207,6 @@ __export(saasDb_exports, {
   verifyPasswordScrypt: () => verifyPasswordScrypt,
   verifyRemoteCommandSignature: () => verifyRemoteCommandSignature
 });
-import { createRequire as createRequire2 } from "module";
 import crypto5 from "crypto";
 import fs6 from "fs";
 import path6 from "path";
@@ -30334,71 +30358,15 @@ function sanitizeFeatureFlags(raw) {
     modules
   };
 }
-function createCompatibleSqliteDb2(dbPath) {
-  try {
-    const DatabaseConstructor = require3("better-sqlite3");
-    const db = new DatabaseConstructor(dbPath);
-    db.pragma("journal_mode = WAL");
-    db.pragma("foreign_keys = ON");
-    return db;
-  } catch {
-    const nodeSqlite = require3("node:sqlite");
-    const raw = new nodeSqlite.DatabaseSync(dbPath);
-    raw.exec("PRAGMA journal_mode = WAL;");
-    raw.exec("PRAGMA foreign_keys = ON;");
-    let txDepth = 0;
-    const shim = {
-      exec: (sql) => raw.exec(sql),
-      pragma: (stmt) => raw.exec(`PRAGMA ${stmt};`),
-      prepare: (sql) => {
-        const st = raw.prepare(sql);
-        return {
-          get: (...args) => st.get(...args),
-          all: (...args) => st.all(...args),
-          run: (...args) => {
-            const res = st.run(...args);
-            return {
-              changes: Number(res.changes),
-              lastInsertRowid: Number(res.lastInsertRowid)
-            };
-          }
-        };
-      },
-      transaction: (fn) => {
-        return (...args) => {
-          const isOuter = txDepth === 0;
-          txDepth += 1;
-          if (isOuter) raw.exec("BEGIN IMMEDIATE;");
-          try {
-            const out = fn(...args);
-            txDepth -= 1;
-            if (isOuter) raw.exec("COMMIT;");
-            return out;
-          } catch (err) {
-            txDepth -= 1;
-            if (isOuter) {
-              try {
-                raw.exec("ROLLBACK;");
-              } catch {
-              }
-            }
-            throw err;
-          }
-        };
-      }
-    };
-    return shim;
-  }
-}
 function generateOrderNo() {
   const ts = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:TZ.]/g, "").slice(0, 14);
   const rand = crypto5.randomBytes(3).toString("hex").toUpperCase();
   return `GL${ts}${rand}`;
 }
-var require3, SaasApiError, EPHEMERAL_FALLBACK_KEY, EPHEMERAL_CMD_SECRET, DEFAULT_GLOBAL_POLICY, SaasDatabaseService;
+var SaasApiError, EPHEMERAL_FALLBACK_KEY, EPHEMERAL_CMD_SECRET, DEFAULT_GLOBAL_POLICY, SaasDatabaseService;
 var init_saasDb = __esm({
   "server/saasDb.ts"() {
-    require3 = createRequire2(import.meta.url);
+    init_sqliteAdapter();
     SaasApiError = class extends Error {
       constructor(code, message, statusCode = 400) {
         super(message);
@@ -30431,7 +30399,7 @@ var init_saasDb = __esm({
         }
         const dbPath = path6.join(dataDir, "dispatch-system.sqlite");
         this.schemaPath = path6.join(rootDir, "sql", "saas_licensing_schema.sql");
-        this.db = createCompatibleSqliteDb2(dbPath);
+        this.db = createCompatibleSqliteDb(dbPath);
         this.initSchemaAndDefaults();
       }
       initSchemaAndDefaults() {
@@ -44446,6 +44414,9 @@ on-finished/index.js:
    *)
 
 body-parser/lib/read.js:
+body-parser/lib/types/raw.js:
+body-parser/lib/types/text.js:
+body-parser/index.js:
   (*!
    * body-parser
    * Copyright(c) 2014-2015 Douglas Christopher Wilson
@@ -44484,38 +44455,10 @@ type-is/index.js:
    *)
 
 body-parser/lib/types/json.js:
-  (*!
-   * body-parser
-   * Copyright(c) 2014 Jonathan Ong
-   * Copyright(c) 2014-2015 Douglas Christopher Wilson
-   * MIT Licensed
-   *)
-
-body-parser/lib/types/raw.js:
-  (*!
-   * body-parser
-   * Copyright(c) 2014-2015 Douglas Christopher Wilson
-   * MIT Licensed
-   *)
-
-body-parser/lib/types/text.js:
-  (*!
-   * body-parser
-   * Copyright(c) 2014-2015 Douglas Christopher Wilson
-   * MIT Licensed
-   *)
-
 body-parser/lib/types/urlencoded.js:
   (*!
    * body-parser
    * Copyright(c) 2014 Jonathan Ong
-   * Copyright(c) 2014-2015 Douglas Christopher Wilson
-   * MIT Licensed
-   *)
-
-body-parser/index.js:
-  (*!
-   * body-parser
    * Copyright(c) 2014-2015 Douglas Christopher Wilson
    * MIT Licensed
    *)
@@ -44560,6 +44503,15 @@ finalhandler/index.js:
    *)
 
 express/lib/router/layer.js:
+express/lib/router/route.js:
+express/lib/router/index.js:
+express/lib/middleware/init.js:
+express/lib/middleware/query.js:
+express/lib/view.js:
+express/lib/application.js:
+express/lib/request.js:
+express/lib/express.js:
+express/index.js:
   (*!
    * express
    * Copyright(c) 2009-2013 TJ Holowaychuk
@@ -44573,51 +44525,6 @@ methods/index.js:
    * methods
    * Copyright(c) 2013-2014 TJ Holowaychuk
    * Copyright(c) 2015-2016 Douglas Christopher Wilson
-   * MIT Licensed
-   *)
-
-express/lib/router/route.js:
-  (*!
-   * express
-   * Copyright(c) 2009-2013 TJ Holowaychuk
-   * Copyright(c) 2013 Roman Shtylman
-   * Copyright(c) 2014-2015 Douglas Christopher Wilson
-   * MIT Licensed
-   *)
-
-express/lib/router/index.js:
-  (*!
-   * express
-   * Copyright(c) 2009-2013 TJ Holowaychuk
-   * Copyright(c) 2013 Roman Shtylman
-   * Copyright(c) 2014-2015 Douglas Christopher Wilson
-   * MIT Licensed
-   *)
-
-express/lib/middleware/init.js:
-  (*!
-   * express
-   * Copyright(c) 2009-2013 TJ Holowaychuk
-   * Copyright(c) 2013 Roman Shtylman
-   * Copyright(c) 2014-2015 Douglas Christopher Wilson
-   * MIT Licensed
-   *)
-
-express/lib/middleware/query.js:
-  (*!
-   * express
-   * Copyright(c) 2009-2013 TJ Holowaychuk
-   * Copyright(c) 2013 Roman Shtylman
-   * Copyright(c) 2014-2015 Douglas Christopher Wilson
-   * MIT Licensed
-   *)
-
-express/lib/view.js:
-  (*!
-   * express
-   * Copyright(c) 2009-2013 TJ Holowaychuk
-   * Copyright(c) 2013 Roman Shtylman
-   * Copyright(c) 2014-2015 Douglas Christopher Wilson
    * MIT Licensed
    *)
 
@@ -44677,18 +44584,10 @@ proxy-addr/index.js:
    *)
 
 express/lib/utils.js:
+express/lib/response.js:
   (*!
    * express
    * Copyright(c) 2009-2013 TJ Holowaychuk
-   * Copyright(c) 2014-2015 Douglas Christopher Wilson
-   * MIT Licensed
-   *)
-
-express/lib/application.js:
-  (*!
-   * express
-   * Copyright(c) 2009-2013 TJ Holowaychuk
-   * Copyright(c) 2013 Roman Shtylman
    * Copyright(c) 2014-2015 Douglas Christopher Wilson
    * MIT Licensed
    *)
@@ -44710,15 +44609,6 @@ accepts/index.js:
    * MIT Licensed
    *)
 
-express/lib/request.js:
-  (*!
-   * express
-   * Copyright(c) 2009-2013 TJ Holowaychuk
-   * Copyright(c) 2013 Roman Shtylman
-   * Copyright(c) 2014-2015 Douglas Christopher Wilson
-   * MIT Licensed
-   *)
-
 cookie/index.js:
   (*!
    * cookie
@@ -44734,38 +44624,12 @@ vary/index.js:
    * MIT Licensed
    *)
 
-express/lib/response.js:
-  (*!
-   * express
-   * Copyright(c) 2009-2013 TJ Holowaychuk
-   * Copyright(c) 2014-2015 Douglas Christopher Wilson
-   * MIT Licensed
-   *)
-
 serve-static/index.js:
   (*!
    * serve-static
    * Copyright(c) 2010 Sencha Inc.
    * Copyright(c) 2011 TJ Holowaychuk
    * Copyright(c) 2014-2016 Douglas Christopher Wilson
-   * MIT Licensed
-   *)
-
-express/lib/express.js:
-  (*!
-   * express
-   * Copyright(c) 2009-2013 TJ Holowaychuk
-   * Copyright(c) 2013 Roman Shtylman
-   * Copyright(c) 2014-2015 Douglas Christopher Wilson
-   * MIT Licensed
-   *)
-
-express/index.js:
-  (*!
-   * express
-   * Copyright(c) 2009-2013 TJ Holowaychuk
-   * Copyright(c) 2013 Roman Shtylman
-   * Copyright(c) 2014-2015 Douglas Christopher Wilson
    * MIT Licensed
    *)
 */

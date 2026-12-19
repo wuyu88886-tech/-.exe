@@ -1,8 +1,8 @@
-import { createRequire } from 'module';
-import type BetterSqlite3 from 'better-sqlite3';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { createCompatibleSqliteDb } from './sqliteAdapter.ts';
+import type { CompatibleSqliteDb } from './sqliteAdapter.ts';
 import type { StreamerRecord } from '../src/types.ts';
 import type {
   AuthUser,
@@ -19,77 +19,6 @@ import type {
   StaffPersonalSummary,
   UserRole,
 } from '../src/dispatchTypes.ts';
-
-const require = createRequire(import.meta.url);
-
-function createCompatibleSqliteDb(dbPath: string): BetterSqlite3.Database {
-  try {
-    const DatabaseConstructor = require('better-sqlite3') as typeof BetterSqlite3;
-    const db = new DatabaseConstructor(dbPath);
-    db.pragma('journal_mode = WAL');
-    db.pragma('foreign_keys = ON');
-    return db;
-  } catch {
-    // Seamless zero-native-compiler fallback to Node.js 22+ built-in node:sqlite on Windows
-    const nodeSqlite = require('node:sqlite') as {
-      DatabaseSync: new (filename: string) => {
-        exec: (sql: string) => void;
-        prepare: (sql: string) => {
-          get: (...args: unknown[]) => unknown;
-          all: (...args: unknown[]) => unknown[];
-          run: (...args: unknown[]) => { changes: number | bigint; lastInsertRowid: number | bigint };
-        };
-      };
-    };
-    const raw = new nodeSqlite.DatabaseSync(dbPath);
-    raw.exec('PRAGMA journal_mode = WAL;');
-    raw.exec('PRAGMA foreign_keys = ON;');
-
-    let txDepth = 0;
-    const shim = {
-      exec: (sql: string) => raw.exec(sql),
-      pragma: (stmt: string) => raw.exec(`PRAGMA ${stmt};`),
-      prepare: (sql: string) => {
-        const st = raw.prepare(sql);
-        return {
-          get: (...args: unknown[]) => st.get(...args),
-          all: (...args: unknown[]) => st.all(...args),
-          run: (...args: unknown[]) => {
-            const res = st.run(...args);
-            return {
-              changes: Number(res.changes),
-              lastInsertRowid: Number(res.lastInsertRowid),
-            };
-          },
-        };
-      },
-      transaction: <F extends (...args: never[]) => unknown>(fn: F) => {
-        return ((...args: Parameters<F>): ReturnType<F> => {
-          const isOuter = txDepth === 0;
-          txDepth += 1;
-          if (isOuter) raw.exec('BEGIN IMMEDIATE;');
-          try {
-            const out = fn(...args) as ReturnType<F>;
-            txDepth -= 1;
-            if (isOuter) raw.exec('COMMIT;');
-            return out;
-          } catch (err) {
-            txDepth -= 1;
-            if (isOuter) {
-              try {
-                raw.exec('ROLLBACK;');
-              } catch {
-                // ignore rollback failure
-              }
-            }
-            throw err;
-          }
-        }) as unknown as BetterSqlite3.Transaction<F>;
-      },
-    };
-    return shim as unknown as BetterSqlite3.Database;
-  }
-}
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -170,7 +99,7 @@ interface RawAssignmentRow {
 }
 
 export class DispatchDatabaseService {
-  private db: BetterSqlite3.Database;
+  private db: CompatibleSqliteDb;
 
   constructor(dataDir: string) {
     if (!fs.existsSync(dataDir)) {
