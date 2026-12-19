@@ -26,13 +26,12 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Install project dependencies
-        run: npm install
+        run: npm install --no-audit --no-fund
 
       - name: Install Electron packaging tools
-        run: npm install -D electron electron-builder
+        run: npm install -D electron electron-builder --no-audit --no-fund
 
       - name: Prepare optional bundled Chromium
         if: ${{ inputs.bundle_chromium != 'false' }}
@@ -60,11 +59,42 @@ jobs:
         run: npm run build:desktop
 
       - name: Build Windows NSIS EXE installer
-        run: npx electron-builder --win nsis --x64 --publish never
+        shell: pwsh
+        run: |
+          $extraArgs = @("--win", "nsis", "--x64", "--publish", "never")
+          if (Test-Path "resources/icon.ico") {
+            Write-Host "Found resources/icon.ico -> applying custom EXE, shortcut, installer & uninstaller icons."
+            $extraArgs += "-c.win.icon=resources/icon.ico"
+            $extraArgs += "-c.nsis.installerIcon=resources/icon.ico"
+            $extraArgs += "-c.nsis.uninstallerIcon=resources/icon.ico"
+          } else {
+            Write-Host "Notice: resources/icon.ico not found; building with default icon."
+          }
+          if (Test-Path "resources/installer-sidebar.bmp") {
+            $extraArgs += "-c.nsis.installerSidebar=resources/installer-sidebar.bmp"
+          }
+          if (Test-Path "resources/installer-header.bmp") {
+            $extraArgs += "-c.nsis.installerHeader=resources/installer-header.bmp"
+          }
+          npx electron-builder @extraArgs
+
+      - name: Print final EXE artifact filename
+        shell: pwsh
+        run: |
+          $exes = Get-ChildItem -Path release -Filter "*.exe" -ErrorAction SilentlyContinue
+          if (-not $exes) {
+            Write-Error "No EXE installer found in release/!"
+            exit 1
+          }
+          foreach ($f in $exes) {
+            $mb = [math]::Round($f.Length / 1MB, 2)
+            Write-Host "FINAL_EXE=$($f.Name) ($mb MB)"
+          }
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: GoldenLion-TikTok-Collector-Windows-EXE
           path: release/*.exe
+          if-no-files-found: error
           retention-days: 30

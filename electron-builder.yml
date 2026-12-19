@@ -1,10 +1,10 @@
 appId: com.goldenlion.tiktokcollector
-productName: 金狮TikTok采集与分配系统
-copyright: Copyright © 2026 GoldenLion
+productName: 金狮TikTok采集系统
+copyright: Copyright © 2026 金狮集团
 
 directories:
   output: release
-  buildResources: build
+  buildResources: resources
 
 files:
   - dist/**/*
@@ -38,6 +38,8 @@ win:
     - target: nsis
       arch:
         - x64
+  # 若放置 resources/icon.ico，构建脚本与 GitHub Actions 会自动注入 win.icon / installerIcon / uninstallerIcon
+  # icon: resources/icon.ico
   artifactName: GoldenLion-TikTok-Collector-Setup-${version}.exe
   requestedExecutionLevel: asInvoker
 
@@ -48,9 +50,14 @@ nsis:
   allowElevation: false
   createDesktopShortcut: always
   createStartMenuShortcut: true
-  shortcutName: 金狮TikTok采集与分配系统
-  uninstallDisplayName: 金狮TikTok采集与分配系统
+  shortcutName: 金狮TikTok采集系统
+  uninstallDisplayName: 金狮TikTok采集系统
   deleteAppDataOnUninstall: false
+  # 若放置对应图标/向导图，构建脚本会自动启用：
+  # installerIcon: resources/icon.ico
+  # uninstallerIcon: resources/icon.ico
+  # installerSidebar: resources/installer-sidebar.bmp
+  # installerHeader: resources/installer-header.bmp
   installerLanguages:
     - zh_CN
   language: 2052

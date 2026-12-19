@@ -42,10 +42,10 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 // node_modules/dotenv/lib/main.js
 var require_main = __commonJS({
   "node_modules/dotenv/lib/main.js"(exports, module) {
-    var fs7 = __require("fs");
-    var path7 = __require("path");
+    var fs8 = __require("fs");
+    var path8 = __require("path");
     var os2 = __require("os");
-    var crypto5 = __require("crypto");
+    var crypto6 = __require("crypto");
     var TIPS = [
       "\u25C8 encrypted .env [www.dotenvx.com]",
       "\u25C8 secrets for agents [www.dotenvx.com]",
@@ -174,7 +174,7 @@ var require_main = __commonJS({
       if (options && options.path && options.path.length > 0) {
         if (Array.isArray(options.path)) {
           for (const filepath of options.path) {
-            if (fs7.existsSync(filepath)) {
+            if (fs8.existsSync(filepath)) {
               possibleVaultPath = filepath.endsWith(".vault") ? filepath : `${filepath}.vault`;
             }
           }
@@ -182,15 +182,15 @@ var require_main = __commonJS({
           possibleVaultPath = options.path.endsWith(".vault") ? options.path : `${options.path}.vault`;
         }
       } else {
-        possibleVaultPath = path7.resolve(process.cwd(), ".env.vault");
+        possibleVaultPath = path8.resolve(process.cwd(), ".env.vault");
       }
-      if (fs7.existsSync(possibleVaultPath)) {
+      if (fs8.existsSync(possibleVaultPath)) {
         return possibleVaultPath;
       }
       return null;
     }
     function _resolveHome(envPath) {
-      return envPath[0] === "~" ? path7.join(os2.homedir(), envPath.slice(1)) : envPath;
+      return envPath[0] === "~" ? path8.join(os2.homedir(), envPath.slice(1)) : envPath;
     }
     function _configVault(options) {
       const debug = parseBoolean(process.env.DOTENV_CONFIG_DEBUG || options && options.debug);
@@ -207,7 +207,7 @@ var require_main = __commonJS({
       return { parsed };
     }
     function configDotenv(options) {
-      const dotenvPath = path7.resolve(process.cwd(), ".env");
+      const dotenvPath = path8.resolve(process.cwd(), ".env");
       let encoding = "utf8";
       let processEnv = process.env;
       if (options && options.processEnv != null) {
@@ -235,13 +235,13 @@ var require_main = __commonJS({
       }
       let lastError;
       const parsedAll = {};
-      for (const path8 of optionPaths) {
+      for (const path9 of optionPaths) {
         try {
-          const parsed = DotenvModule.parse(fs7.readFileSync(path8, { encoding }));
+          const parsed = DotenvModule.parse(fs8.readFileSync(path9, { encoding }));
           DotenvModule.populate(parsedAll, parsed, options);
         } catch (e) {
           if (debug) {
-            _debug(`failed to load ${path8} ${e.message}`);
+            _debug(`failed to load ${path9} ${e.message}`);
           }
           lastError = e;
         }
@@ -254,7 +254,7 @@ var require_main = __commonJS({
         const shortPaths = [];
         for (const filePath of optionPaths) {
           try {
-            const relative = path7.relative(process.cwd(), filePath);
+            const relative = path8.relative(process.cwd(), filePath);
             shortPaths.push(relative);
           } catch (e) {
             if (debug) {
@@ -289,7 +289,7 @@ var require_main = __commonJS({
       const authTag = ciphertext.subarray(-16);
       ciphertext = ciphertext.subarray(12, -16);
       try {
-        const aesgcm = crypto5.createDecipheriv("aes-256-gcm", key, nonce);
+        const aesgcm = crypto6.createDecipheriv("aes-256-gcm", key, nonce);
         aesgcm.setAuthTag(authTag);
         return `${aesgcm.update(ciphertext)}${aesgcm.final()}`;
       } catch (error) {
@@ -1664,8 +1664,8 @@ var require_node = __commonJS({
           }
           break;
         case "FILE":
-          var fs7 = __require("fs");
-          stream2 = new fs7.SyncWriteStream(fd2, { autoClose: false });
+          var fs8 = __require("fs");
+          stream2 = new fs8.SyncWriteStream(fd2, { autoClose: false });
           stream2._type = "fs";
           break;
         case "PIPE":
@@ -14467,11 +14467,11 @@ var require_mime_types = __commonJS({
       }
       return exts[0];
     }
-    function lookup(path7) {
-      if (!path7 || typeof path7 !== "string") {
+    function lookup(path8) {
+      if (!path8 || typeof path8 !== "string") {
         return false;
       }
-      var extension3 = extname("x." + path7).toLowerCase().substr(1);
+      var extension3 = extname("x." + path8).toLowerCase().substr(1);
       if (!extension3) {
         return false;
       }
@@ -18295,8 +18295,8 @@ var require_node2 = __commonJS({
           }
           break;
         case "FILE":
-          var fs7 = __require("fs");
-          stream2 = new fs7.SyncWriteStream(fd2, { autoClose: false });
+          var fs8 = __require("fs");
+          stream2 = new fs8.SyncWriteStream(fd2, { autoClose: false });
           stream2._type = "fs";
           break;
         case "PIPE":
@@ -19015,8 +19015,8 @@ var require_node3 = __commonJS({
           }
           break;
         case "FILE":
-          var fs7 = __require("fs");
-          stream2 = new fs7.SyncWriteStream(fd2, { autoClose: false });
+          var fs8 = __require("fs");
+          stream2 = new fs8.SyncWriteStream(fd2, { autoClose: false });
           stream2._type = "fs";
           break;
         case "PIPE":
@@ -19104,7 +19104,7 @@ var require_path_to_regexp = __commonJS({
   "node_modules/path-to-regexp/index.js"(exports, module) {
     module.exports = pathToRegexp;
     var MATCHING_GROUP_REGEXP = /\\.|\((?:\?<(.*?)>)?(?!\?)/g;
-    function pathToRegexp(path7, keys, options) {
+    function pathToRegexp(path8, keys, options) {
       options = options || {};
       keys = keys || [];
       var strict = options.strict;
@@ -19118,8 +19118,8 @@ var require_path_to_regexp = __commonJS({
       var pos = 0;
       var backtrack = "";
       var m;
-      if (path7 instanceof RegExp) {
-        while (m = MATCHING_GROUP_REGEXP.exec(path7.source)) {
+      if (path8 instanceof RegExp) {
+        while (m = MATCHING_GROUP_REGEXP.exec(path8.source)) {
           if (m[0][0] === "\\") continue;
           keys.push({
             name: m[1] || name++,
@@ -19127,18 +19127,18 @@ var require_path_to_regexp = __commonJS({
             offset: m.index
           });
         }
-        return path7;
+        return path8;
       }
-      if (Array.isArray(path7)) {
-        path7 = path7.map(function(value) {
+      if (Array.isArray(path8)) {
+        path8 = path8.map(function(value) {
           return pathToRegexp(value, keys, options).source;
         });
-        return new RegExp(path7.join("|"), flags);
+        return new RegExp(path8.join("|"), flags);
       }
-      if (typeof path7 !== "string") {
+      if (typeof path8 !== "string") {
         throw new TypeError("path must be a string, array of strings, or regular expression");
       }
-      path7 = path7.replace(
+      path8 = path8.replace(
         /\\.|(\/)?(\.)?:(\w+)(\(.*?\))?(\*)?(\?)?|[.*]|\/\(/g,
         function(match, slash, format, key, capture, star, optional, offset) {
           if (match[0] === "\\") {
@@ -19155,7 +19155,7 @@ var require_path_to_regexp = __commonJS({
           if (slash || format) {
             backtrack = "";
           } else {
-            backtrack += path7.slice(pos, offset);
+            backtrack += path8.slice(pos, offset);
           }
           pos = offset + match.length;
           if (match === "*") {
@@ -19185,7 +19185,7 @@ var require_path_to_regexp = __commonJS({
           return result;
         }
       );
-      while (m = MATCHING_GROUP_REGEXP.exec(path7)) {
+      while (m = MATCHING_GROUP_REGEXP.exec(path8)) {
         if (m[0][0] === "\\") continue;
         if (keysOffset + i === keys.length || keys[keysOffset + i].offset > m.index) {
           keys.splice(keysOffset + i, 0, {
@@ -19197,13 +19197,13 @@ var require_path_to_regexp = __commonJS({
         }
         i++;
       }
-      path7 += strict ? "" : path7[path7.length - 1] === "/" ? "?" : "/?";
+      path8 += strict ? "" : path8[path8.length - 1] === "/" ? "?" : "/?";
       if (end) {
-        path7 += "$";
-      } else if (path7[path7.length - 1] !== "/") {
-        path7 += lookahead ? "(?=/|$)" : "(?:/|$)";
+        path8 += "$";
+      } else if (path8[path8.length - 1] !== "/") {
+        path8 += lookahead ? "(?=/|$)" : "(?:/|$)";
       }
-      return new RegExp("^" + path7, flags);
+      return new RegExp("^" + path8, flags);
     }
   }
 });
@@ -19216,19 +19216,19 @@ var require_layer = __commonJS({
     var debug = require_src3()("express:router:layer");
     var hasOwnProperty = Object.prototype.hasOwnProperty;
     module.exports = Layer;
-    function Layer(path7, options, fn) {
+    function Layer(path8, options, fn) {
       if (!(this instanceof Layer)) {
-        return new Layer(path7, options, fn);
+        return new Layer(path8, options, fn);
       }
-      debug("new %o", path7);
+      debug("new %o", path8);
       var opts = options || {};
       this.handle = fn;
       this.name = fn.name || "<anonymous>";
       this.params = void 0;
       this.path = void 0;
-      this.regexp = pathRegexp(path7, this.keys = [], opts);
-      this.regexp.fast_star = path7 === "*";
-      this.regexp.fast_slash = path7 === "/" && opts.end === false;
+      this.regexp = pathRegexp(path8, this.keys = [], opts);
+      this.regexp.fast_star = path8 === "*";
+      this.regexp.fast_slash = path8 === "/" && opts.end === false;
     }
     Layer.prototype.handle_error = function handle_error(error, req, res, next) {
       var fn = this.handle;
@@ -19252,20 +19252,20 @@ var require_layer = __commonJS({
         next(err);
       }
     };
-    Layer.prototype.match = function match(path7) {
+    Layer.prototype.match = function match(path8) {
       var match2;
-      if (path7 != null) {
+      if (path8 != null) {
         if (this.regexp.fast_slash) {
           this.params = {};
           this.path = "";
           return true;
         }
         if (this.regexp.fast_star) {
-          this.params = { "0": decode_param(path7) };
-          this.path = path7;
+          this.params = { "0": decode_param(path8) };
+          this.path = path8;
           return true;
         }
-        match2 = this.regexp.exec(path7);
+        match2 = this.regexp.exec(path8);
       }
       if (!match2) {
         this.params = void 0;
@@ -19358,10 +19358,10 @@ var require_route = __commonJS({
     var slice = Array.prototype.slice;
     var toString = Object.prototype.toString;
     module.exports = Route;
-    function Route(path7) {
-      this.path = path7;
+    function Route(path8) {
+      this.path = path8;
       this.stack = [];
-      debug("new %o", path7);
+      debug("new %o", path8);
       this.methods = {};
     }
     Route.prototype._handles_method = function _handles_method(method) {
@@ -19573,8 +19573,8 @@ var require_router = __commonJS({
         if (++sync > 100) {
           return setImmediate(next, err);
         }
-        var path7 = getPathname(req);
-        if (path7 == null) {
+        var path8 = getPathname(req);
+        if (path8 == null) {
           return done(layerError);
         }
         var layer;
@@ -19582,7 +19582,7 @@ var require_router = __commonJS({
         var route;
         while (match !== true && idx < stack.length) {
           layer = stack[idx++];
-          match = matchLayer(layer, path7);
+          match = matchLayer(layer, path8);
           route = layer.route;
           if (typeof match !== "boolean") {
             layerError = layerError || match;
@@ -19620,18 +19620,18 @@ var require_router = __commonJS({
           } else if (route) {
             layer.handle_request(req, res, next);
           } else {
-            trim_prefix(layer, layerError, layerPath, path7);
+            trim_prefix(layer, layerError, layerPath, path8);
           }
           sync = 0;
         });
       }
-      function trim_prefix(layer, layerError, layerPath, path7) {
+      function trim_prefix(layer, layerError, layerPath, path8) {
         if (layerPath.length !== 0) {
-          if (layerPath !== path7.slice(0, layerPath.length)) {
+          if (layerPath !== path8.slice(0, layerPath.length)) {
             next(layerError);
             return;
           }
-          var c = path7[layerPath.length];
+          var c = path8[layerPath.length];
           if (c && c !== "/" && c !== ".") return next(layerError);
           debug("trim prefix (%s) from url %s", layerPath, req.url);
           removed = layerPath;
@@ -19709,7 +19709,7 @@ var require_router = __commonJS({
     };
     proto.use = function use(fn) {
       var offset = 0;
-      var path7 = "/";
+      var path8 = "/";
       if (typeof fn !== "function") {
         var arg = fn;
         while (Array.isArray(arg) && arg.length !== 0) {
@@ -19717,7 +19717,7 @@ var require_router = __commonJS({
         }
         if (typeof arg !== "function") {
           offset = 1;
-          path7 = fn;
+          path8 = fn;
         }
       }
       var callbacks = flatten(slice.call(arguments, offset));
@@ -19729,8 +19729,8 @@ var require_router = __commonJS({
         if (typeof fn !== "function") {
           throw new TypeError("Router.use() requires a middleware function but got a " + gettype(fn));
         }
-        debug("use %o %s", path7, fn.name || "<anonymous>");
-        var layer = new Layer(path7, {
+        debug("use %o %s", path8, fn.name || "<anonymous>");
+        var layer = new Layer(path8, {
           sensitive: this.caseSensitive,
           strict: false,
           end: false
@@ -19740,9 +19740,9 @@ var require_router = __commonJS({
       }
       return this;
     };
-    proto.route = function route(path7) {
-      var route2 = new Route(path7);
-      var layer = new Layer(path7, {
+    proto.route = function route(path8) {
+      var route2 = new Route(path8);
+      var layer = new Layer(path8, {
         sensitive: this.caseSensitive,
         strict: this.strict,
         end: true
@@ -19752,8 +19752,8 @@ var require_router = __commonJS({
       return route2;
     };
     methods.concat("all").forEach(function(method) {
-      proto[method] = function(path7) {
-        var route = this.route(path7);
+      proto[method] = function(path8) {
+        var route = this.route(path8);
         route[method].apply(route, slice.call(arguments, 1));
         return this;
       };
@@ -19789,9 +19789,9 @@ var require_router = __commonJS({
       }
       return toString.call(obj).replace(objectRegExp, "$1");
     }
-    function matchLayer(layer, path7) {
+    function matchLayer(layer, path8) {
       try {
-        return layer.match(path7);
+        return layer.match(path8);
       } catch (err) {
         return err;
       }
@@ -19909,13 +19909,13 @@ var require_view = __commonJS({
   "node_modules/express/lib/view.js"(exports, module) {
     "use strict";
     var debug = require_src3()("express:view");
-    var path7 = __require("path");
-    var fs7 = __require("fs");
-    var dirname = path7.dirname;
-    var basename = path7.basename;
-    var extname = path7.extname;
-    var join = path7.join;
-    var resolve = path7.resolve;
+    var path8 = __require("path");
+    var fs8 = __require("fs");
+    var dirname = path8.dirname;
+    var basename = path8.basename;
+    var extname = path8.extname;
+    var join = path8.join;
+    var resolve = path8.resolve;
     module.exports = View;
     function View(name, options) {
       var opts = options || {};
@@ -19944,17 +19944,17 @@ var require_view = __commonJS({
       this.path = this.lookup(fileName);
     }
     View.prototype.lookup = function lookup(name) {
-      var path8;
+      var path9;
       var roots = [].concat(this.root);
       debug('lookup "%s"', name);
-      for (var i = 0; i < roots.length && !path8; i++) {
+      for (var i = 0; i < roots.length && !path9; i++) {
         var root = roots[i];
         var loc = resolve(root, name);
         var dir = dirname(loc);
         var file = basename(loc);
-        path8 = this.resolve(dir, file);
+        path9 = this.resolve(dir, file);
       }
-      return path8;
+      return path9;
     };
     View.prototype.render = function render(options, callback) {
       debug('render "%s"', this.path);
@@ -19962,21 +19962,21 @@ var require_view = __commonJS({
     };
     View.prototype.resolve = function resolve2(dir, file) {
       var ext = this.ext;
-      var path8 = join(dir, file);
-      var stat = tryStat(path8);
+      var path9 = join(dir, file);
+      var stat = tryStat(path9);
       if (stat && stat.isFile()) {
-        return path8;
+        return path9;
       }
-      path8 = join(dir, basename(file, ext), "index" + ext);
-      stat = tryStat(path8);
+      path9 = join(dir, basename(file, ext), "index" + ext);
+      stat = tryStat(path9);
       if (stat && stat.isFile()) {
-        return path8;
+        return path9;
       }
     };
-    function tryStat(path8) {
-      debug('stat "%s"', path8);
+    function tryStat(path9) {
+      debug('stat "%s"', path9);
       try {
-        return fs7.statSync(path8);
+        return fs8.statSync(path9);
       } catch (e) {
         return void 0;
       }
@@ -20581,8 +20581,8 @@ var require_node4 = __commonJS({
           }
           break;
         case "FILE":
-          var fs7 = __require("fs");
-          stream2 = new fs7.SyncWriteStream(fd2, { autoClose: false });
+          var fs8 = __require("fs");
+          stream2 = new fs8.SyncWriteStream(fd2, { autoClose: false });
           stream2._type = "fs";
           break;
         case "PIPE":
@@ -20634,14 +20634,14 @@ var require_etag = __commonJS({
   "node_modules/etag/index.js"(exports, module) {
     "use strict";
     module.exports = etag;
-    var crypto5 = __require("crypto");
+    var crypto6 = __require("crypto");
     var Stats = __require("fs").Stats;
     var toString = Object.prototype.toString;
     function entitytag(entity) {
       if (entity.length === 0) {
         return '"0-2jmj7l5rSw0yVb/vlWAYkK/YBwk"';
       }
-      var hash = crypto5.createHash("sha1").update(entity, "utf8").digest("base64").substring(0, 27);
+      var hash = crypto6.createHash("sha1").update(entity, "utf8").digest("base64").substring(0, 27);
       var len = typeof entity === "string" ? Buffer.byteLength(entity, "utf8") : entity.length;
       return '"' + len.toString(16) + "-" + hash + '"';
     }
@@ -20754,8 +20754,8 @@ var require_types = __commonJS({
 // node_modules/mime/mime.js
 var require_mime = __commonJS({
   "node_modules/mime/mime.js"(exports, module) {
-    var path7 = __require("path");
-    var fs7 = __require("fs");
+    var path8 = __require("path");
+    var fs8 = __require("fs");
     function Mime() {
       this.types = /* @__PURE__ */ Object.create(null);
       this.extensions = /* @__PURE__ */ Object.create(null);
@@ -20776,7 +20776,7 @@ var require_mime = __commonJS({
     };
     Mime.prototype.load = function(file) {
       this._loading = file;
-      var map = {}, content = fs7.readFileSync(file, "ascii"), lines = content.split(/[\r\n]+/);
+      var map = {}, content = fs8.readFileSync(file, "ascii"), lines = content.split(/[\r\n]+/);
       lines.forEach(function(line) {
         var fields = line.replace(/\s*#.*|^\s*|\s*$/g, "").split(/\s+/);
         map[fields.shift()] = fields;
@@ -20784,8 +20784,8 @@ var require_mime = __commonJS({
       this.define(map);
       this._loading = null;
     };
-    Mime.prototype.lookup = function(path8, fallback) {
-      var ext = path8.replace(/^.*[\.\/\\]/, "").toLowerCase();
+    Mime.prototype.lookup = function(path9, fallback) {
+      var ext = path9.replace(/^.*[\.\/\\]/, "").toLowerCase();
       return this.types[ext] || fallback || this.default_type;
     };
     Mime.prototype.extension = function(mimeType) {
@@ -21014,33 +21014,33 @@ var require_send = __commonJS({
     var escapeHtml = require_escape_html();
     var etag = require_etag();
     var fresh = require_fresh();
-    var fs7 = __require("fs");
+    var fs8 = __require("fs");
     var mime = require_mime();
     var ms = require_ms5();
     var onFinished = require_on_finished();
     var parseRange = require_range_parser();
-    var path7 = __require("path");
+    var path8 = __require("path");
     var statuses = require_statuses();
     var Stream = __require("stream");
     var util = __require("util");
-    var extname = path7.extname;
-    var join = path7.join;
-    var normalize = path7.normalize;
-    var resolve = path7.resolve;
-    var sep = path7.sep;
+    var extname = path8.extname;
+    var join = path8.join;
+    var normalize = path8.normalize;
+    var resolve = path8.resolve;
+    var sep = path8.sep;
     var BYTES_RANGE_REGEXP = /^ *bytes=/;
     var MAX_MAXAGE = 60 * 60 * 24 * 365 * 1e3;
     var UP_PATH_REGEXP = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
     module.exports = send;
     module.exports.mime = mime;
-    function send(req, path8, options) {
-      return new SendStream(req, path8, options);
+    function send(req, path9, options) {
+      return new SendStream(req, path9, options);
     }
-    function SendStream(req, path8, options) {
+    function SendStream(req, path9, options) {
       Stream.call(this);
       var opts = options || {};
       this.options = opts;
-      this.path = path8;
+      this.path = path9;
       this.req = req;
       this._acceptRanges = opts.acceptRanges !== void 0 ? Boolean(opts.acceptRanges) : true;
       this._cacheControl = opts.cacheControl !== void 0 ? Boolean(opts.cacheControl) : true;
@@ -21086,8 +21086,8 @@ var require_send = __commonJS({
       this._index = index2;
       return this;
     }, "send.index: pass index as option");
-    SendStream.prototype.root = function root(path8) {
-      this._root = resolve(String(path8));
+    SendStream.prototype.root = function root(path9) {
+      this._root = resolve(String(path9));
       debug("root %s", this._root);
       return this;
     };
@@ -21200,10 +21200,10 @@ var require_send = __commonJS({
       var lastModified = this.res.getHeader("Last-Modified");
       return parseHttpDate(lastModified) <= parseHttpDate(ifRange);
     };
-    SendStream.prototype.redirect = function redirect(path8) {
+    SendStream.prototype.redirect = function redirect(path9) {
       var res = this.res;
       if (hasListeners(this, "directory")) {
-        this.emit("directory", res, path8);
+        this.emit("directory", res, path9);
         return;
       }
       if (this.hasTrailingSlash()) {
@@ -21223,42 +21223,42 @@ var require_send = __commonJS({
     SendStream.prototype.pipe = function pipe(res) {
       var root = this._root;
       this.res = res;
-      var path8 = decode(this.path);
-      if (path8 === -1) {
+      var path9 = decode(this.path);
+      if (path9 === -1) {
         this.error(400);
         return res;
       }
-      if (~path8.indexOf("\0")) {
+      if (~path9.indexOf("\0")) {
         this.error(400);
         return res;
       }
       var parts;
       if (root !== null) {
-        if (path8) {
-          path8 = normalize("." + sep + path8);
+        if (path9) {
+          path9 = normalize("." + sep + path9);
         }
-        if (UP_PATH_REGEXP.test(path8)) {
-          debug('malicious path "%s"', path8);
+        if (UP_PATH_REGEXP.test(path9)) {
+          debug('malicious path "%s"', path9);
           this.error(403);
           return res;
         }
-        parts = path8.split(sep);
-        path8 = normalize(join(root, path8));
+        parts = path9.split(sep);
+        path9 = normalize(join(root, path9));
       } else {
-        if (UP_PATH_REGEXP.test(path8)) {
-          debug('malicious path "%s"', path8);
+        if (UP_PATH_REGEXP.test(path9)) {
+          debug('malicious path "%s"', path9);
           this.error(403);
           return res;
         }
-        parts = normalize(path8).split(sep);
-        path8 = resolve(path8);
+        parts = normalize(path9).split(sep);
+        path9 = resolve(path9);
       }
       if (containsDotFile(parts)) {
         var access = this._dotfiles;
         if (access === void 0) {
           access = parts[parts.length - 1][0] === "." ? this._hidden ? "allow" : "ignore" : "allow";
         }
-        debug('%s dotfile "%s"', access, path8);
+        debug('%s dotfile "%s"', access, path9);
         switch (access) {
           case "allow":
             break;
@@ -21272,13 +21272,13 @@ var require_send = __commonJS({
         }
       }
       if (this._index.length && this.hasTrailingSlash()) {
-        this.sendIndex(path8);
+        this.sendIndex(path9);
         return res;
       }
-      this.sendFile(path8);
+      this.sendFile(path9);
       return res;
     };
-    SendStream.prototype.send = function send2(path8, stat) {
+    SendStream.prototype.send = function send2(path9, stat) {
       var len = stat.size;
       var options = this.options;
       var opts = {};
@@ -21290,9 +21290,9 @@ var require_send = __commonJS({
         this.headersAlreadySent();
         return;
       }
-      debug('pipe "%s"', path8);
-      this.setHeader(path8, stat);
-      this.type(path8);
+      debug('pipe "%s"', path9);
+      this.setHeader(path9, stat);
+      this.type(path9);
       if (this.isConditionalGET()) {
         if (this.isPreconditionFailure()) {
           this.error(412);
@@ -21341,28 +21341,28 @@ var require_send = __commonJS({
         res.end();
         return;
       }
-      this.stream(path8, opts);
+      this.stream(path9, opts);
     };
-    SendStream.prototype.sendFile = function sendFile(path8) {
+    SendStream.prototype.sendFile = function sendFile(path9) {
       var i = 0;
       var self = this;
-      debug('stat "%s"', path8);
-      fs7.stat(path8, function onstat(err, stat) {
-        if (err && err.code === "ENOENT" && !extname(path8) && path8[path8.length - 1] !== sep) {
+      debug('stat "%s"', path9);
+      fs8.stat(path9, function onstat(err, stat) {
+        if (err && err.code === "ENOENT" && !extname(path9) && path9[path9.length - 1] !== sep) {
           return next(err);
         }
         if (err) return self.onStatError(err);
-        if (stat.isDirectory()) return self.redirect(path8);
-        self.emit("file", path8, stat);
-        self.send(path8, stat);
+        if (stat.isDirectory()) return self.redirect(path9);
+        self.emit("file", path9, stat);
+        self.send(path9, stat);
       });
       function next(err) {
         if (self._extensions.length <= i) {
           return err ? self.onStatError(err) : self.error(404);
         }
-        var p = path8 + "." + self._extensions[i++];
+        var p = path9 + "." + self._extensions[i++];
         debug('stat "%s"', p);
-        fs7.stat(p, function(err2, stat) {
+        fs8.stat(p, function(err2, stat) {
           if (err2) return next(err2);
           if (stat.isDirectory()) return next();
           self.emit("file", p, stat);
@@ -21370,7 +21370,7 @@ var require_send = __commonJS({
         });
       }
     };
-    SendStream.prototype.sendIndex = function sendIndex(path8) {
+    SendStream.prototype.sendIndex = function sendIndex(path9) {
       var i = -1;
       var self = this;
       function next(err) {
@@ -21378,9 +21378,9 @@ var require_send = __commonJS({
           if (err) return self.onStatError(err);
           return self.error(404);
         }
-        var p = join(path8, self._index[i]);
+        var p = join(path9, self._index[i]);
         debug('stat "%s"', p);
-        fs7.stat(p, function(err2, stat) {
+        fs8.stat(p, function(err2, stat) {
           if (err2) return next(err2);
           if (stat.isDirectory()) return next();
           self.emit("file", p, stat);
@@ -21389,10 +21389,10 @@ var require_send = __commonJS({
       }
       next();
     };
-    SendStream.prototype.stream = function stream(path8, options) {
+    SendStream.prototype.stream = function stream(path9, options) {
       var self = this;
       var res = this.res;
-      var stream2 = fs7.createReadStream(path8, options);
+      var stream2 = fs8.createReadStream(path9, options);
       this.emit("stream", stream2);
       stream2.pipe(res);
       function cleanup() {
@@ -21407,10 +21407,10 @@ var require_send = __commonJS({
         self.emit("end");
       });
     };
-    SendStream.prototype.type = function type(path8) {
+    SendStream.prototype.type = function type(path9) {
       var res = this.res;
       if (res.getHeader("Content-Type")) return;
-      var type2 = mime.lookup(path8);
+      var type2 = mime.lookup(path9);
       if (!type2) {
         debug("no content-type");
         return;
@@ -21419,9 +21419,9 @@ var require_send = __commonJS({
       debug("content-type %s", type2);
       res.setHeader("Content-Type", type2 + (charset ? "; charset=" + charset : ""));
     };
-    SendStream.prototype.setHeader = function setHeader(path8, stat) {
+    SendStream.prototype.setHeader = function setHeader(path9, stat) {
       var res = this.res;
-      this.emit("headers", res, path8, stat);
+      this.emit("headers", res, path9, stat);
       if (this._acceptRanges && !res.getHeader("Accept-Ranges")) {
         debug("accept ranges");
         res.setHeader("Accept-Ranges", "bytes");
@@ -21480,9 +21480,9 @@ var require_send = __commonJS({
       }
       return err instanceof Error ? createError(status, err, { expose: false }) : createError(status, err);
     }
-    function decode(path8) {
+    function decode(path9) {
       try {
-        return decodeURIComponent(path8);
+        return decodeURIComponent(path9);
       } catch (err) {
         return -1;
       }
@@ -22407,10 +22407,10 @@ var require_utils2 = __commonJS({
     var querystring = __require("querystring");
     exports.etag = createETagGenerator({ weak: false });
     exports.wetag = createETagGenerator({ weak: true });
-    exports.isAbsolute = function(path7) {
-      if ("/" === path7[0]) return true;
-      if (":" === path7[1] && ("\\" === path7[2] || "/" === path7[2])) return true;
-      if ("\\\\" === path7.substring(0, 2)) return true;
+    exports.isAbsolute = function(path8) {
+      if ("/" === path8[0]) return true;
+      if (":" === path8[1] && ("\\" === path8[2] || "/" === path8[2])) return true;
+      if ("\\\\" === path8.substring(0, 2)) return true;
     };
     exports.flatten = deprecate.function(
       flatten,
@@ -22622,7 +22622,7 @@ var require_application = __commonJS({
     };
     app.use = function use(fn) {
       var offset = 0;
-      var path7 = "/";
+      var path8 = "/";
       if (typeof fn !== "function") {
         var arg = fn;
         while (Array.isArray(arg) && arg.length !== 0) {
@@ -22630,7 +22630,7 @@ var require_application = __commonJS({
         }
         if (typeof arg !== "function") {
           offset = 1;
-          path7 = fn;
+          path8 = fn;
         }
       }
       var fns = flatten(slice.call(arguments, offset));
@@ -22641,12 +22641,12 @@ var require_application = __commonJS({
       var router = this._router;
       fns.forEach(function(fn2) {
         if (!fn2 || !fn2.handle || !fn2.set) {
-          return router.use(path7, fn2);
+          return router.use(path8, fn2);
         }
-        debug(".use app under %s", path7);
-        fn2.mountpath = path7;
+        debug(".use app under %s", path8);
+        fn2.mountpath = path8;
         fn2.parent = this;
-        router.use(path7, function mounted_app(req, res, next) {
+        router.use(path8, function mounted_app(req, res, next) {
           var orig = req.app;
           fn2.handle(req, res, function(err) {
             setPrototypeOf(req, orig.request);
@@ -22658,9 +22658,9 @@ var require_application = __commonJS({
       }, this);
       return this;
     };
-    app.route = function route(path7) {
+    app.route = function route(path8) {
       this.lazyrouter();
-      return this._router.route(path7);
+      return this._router.route(path8);
     };
     app.engine = function engine(ext, fn) {
       if (typeof fn !== "function") {
@@ -22711,7 +22711,7 @@ var require_application = __commonJS({
       }
       return this;
     };
-    app.path = function path7() {
+    app.path = function path8() {
       return this.parent ? this.parent.path() + this.mountpath : "";
     };
     app.enabled = function enabled(setting) {
@@ -22727,19 +22727,19 @@ var require_application = __commonJS({
       return this.set(setting, false);
     };
     methods.forEach(function(method) {
-      app[method] = function(path7) {
+      app[method] = function(path8) {
         if (method === "get" && arguments.length === 1) {
-          return this.set(path7);
+          return this.set(path8);
         }
         this.lazyrouter();
-        var route = this._router.route(path7);
+        var route = this._router.route(path8);
         route[method].apply(route, slice.call(arguments, 1));
         return this;
       };
     });
-    app.all = function all(path7) {
+    app.all = function all(path8) {
       this.lazyrouter();
-      var route = this._router.route(path7);
+      var route = this._router.route(path8);
       var args = slice.call(arguments, 1);
       for (var i = 0; i < methods.length; i++) {
         route[methods[i]].apply(route, args);
@@ -23498,7 +23498,7 @@ var require_request = __commonJS({
       var subdomains2 = !isIP(hostname) ? hostname.split(".").reverse() : [hostname];
       return subdomains2.slice(offset);
     });
-    defineGetter(req, "path", function path7() {
+    defineGetter(req, "path", function path8() {
       return parse(this).pathname;
     });
     defineGetter(req, "hostname", function hostname() {
@@ -23550,11 +23550,11 @@ var require_request = __commonJS({
 // node_modules/cookie-signature/index.js
 var require_cookie_signature = __commonJS({
   "node_modules/cookie-signature/index.js"(exports) {
-    var crypto5 = __require("crypto");
+    var crypto6 = __require("crypto");
     exports.sign = function(val, secret) {
       if ("string" !== typeof val) throw new TypeError("Cookie value must be provided as a string.");
       if (null == secret) throw new TypeError("Secret key must be provided.");
-      return val + "." + crypto5.createHmac("sha256", secret).update(val).digest("base64").replace(/\=+$/, "");
+      return val + "." + crypto6.createHmac("sha256", secret).update(val).digest("base64").replace(/\=+$/, "");
     };
     exports.unsign = function(val, secret) {
       if ("string" !== typeof val) throw new TypeError("Signed cookie string must be provided.");
@@ -23563,7 +23563,7 @@ var require_cookie_signature = __commonJS({
       return sha1(mac) == sha1(val) ? str : false;
     };
     function sha1(str) {
-      return crypto5.createHash("sha1").update(str).digest("hex");
+      return crypto6.createHash("sha1").update(str).digest("hex");
     }
   }
 });
@@ -23820,7 +23820,7 @@ var require_response = __commonJS({
     var http3 = __require("http");
     var isAbsolute = require_utils2().isAbsolute;
     var onFinished = require_on_finished();
-    var path7 = __require("path");
+    var path8 = __require("path");
     var statuses = require_statuses();
     var merge = require_utils_merge();
     var sign = require_cookie_signature().sign;
@@ -23829,9 +23829,9 @@ var require_response = __commonJS({
     var setCharset = require_utils2().setCharset;
     var cookie = require_cookie();
     var send = require_send();
-    var extname = path7.extname;
+    var extname = path8.extname;
     var mime = send.mime;
-    var resolve = path7.resolve;
+    var resolve = path8.resolve;
     var vary = require_vary();
     var res = Object.create(http3.ServerResponse.prototype);
     module.exports = res;
@@ -24008,26 +24008,26 @@ var require_response = __commonJS({
       this.type("txt");
       return this.send(body);
     };
-    res.sendFile = function sendFile(path8, options, callback) {
+    res.sendFile = function sendFile(path9, options, callback) {
       var done = callback;
       var req = this.req;
       var res2 = this;
       var next = req.next;
       var opts = options || {};
-      if (!path8) {
+      if (!path9) {
         throw new TypeError("path argument is required to res.sendFile");
       }
-      if (typeof path8 !== "string") {
+      if (typeof path9 !== "string") {
         throw new TypeError("path must be a string to res.sendFile");
       }
       if (typeof options === "function") {
         done = options;
         opts = {};
       }
-      if (!opts.root && !isAbsolute(path8)) {
+      if (!opts.root && !isAbsolute(path9)) {
         throw new TypeError("path must be absolute or specify root to res.sendFile");
       }
-      var pathname = encodeURI(path8);
+      var pathname = encodeURI(path9);
       var file = send(req, pathname, opts);
       sendfile(res2, file, opts, function(err) {
         if (done) return done(err);
@@ -24037,7 +24037,7 @@ var require_response = __commonJS({
         }
       });
     };
-    res.sendfile = function(path8, options, callback) {
+    res.sendfile = function(path9, options, callback) {
       var done = callback;
       var req = this.req;
       var res2 = this;
@@ -24047,7 +24047,7 @@ var require_response = __commonJS({
         done = options;
         opts = {};
       }
-      var file = send(req, path8, opts);
+      var file = send(req, path9, opts);
       sendfile(res2, file, opts, function(err) {
         if (done) return done(err);
         if (err && err.code === "EISDIR") return next();
@@ -24060,7 +24060,7 @@ var require_response = __commonJS({
       res.sendfile,
       "res.sendfile: Use res.sendFile instead"
     );
-    res.download = function download(path8, filename, options, callback) {
+    res.download = function download(path9, filename, options, callback) {
       var done = callback;
       var name = filename;
       var opts = options || null;
@@ -24077,7 +24077,7 @@ var require_response = __commonJS({
         opts = filename;
       }
       var headers = {
-        "Content-Disposition": contentDisposition(name || path8)
+        "Content-Disposition": contentDisposition(name || path9)
       };
       if (opts && opts.headers) {
         var keys = Object.keys(opts.headers);
@@ -24090,7 +24090,7 @@ var require_response = __commonJS({
       }
       opts = Object.create(opts);
       opts.headers = headers;
-      var fullPath = !opts.root ? resolve(path8) : path8;
+      var fullPath = !opts.root ? resolve(path9) : path9;
       return this.sendFile(fullPath, opts, done);
     };
     res.contentType = res.type = function contentType(type) {
@@ -24391,11 +24391,11 @@ var require_serve_static = __commonJS({
         }
         var forwardError = !fallthrough;
         var originalUrl = parseUrl.original(req);
-        var path7 = parseUrl(req).pathname;
-        if (path7 === "/" && originalUrl.pathname.substr(-1) !== "/") {
-          path7 = "";
+        var path8 = parseUrl(req).pathname;
+        if (path8 === "/" && originalUrl.pathname.substr(-1) !== "/") {
+          path8 = "";
         }
-        var stream = send(req, path7, opts);
+        var stream = send(req, path8, opts);
         stream.on("directory", onDirectory);
         if (setHeaders) {
           stream.on("headers", setHeaders);
@@ -28454,6 +28454,10 @@ var init_dispatchDb = __esm({
         if (!cols.some((c) => c.name === "today_revenue")) {
           this.db.exec(`ALTER TABLE streamer_assignments ADD COLUMN today_revenue REAL NOT NULL DEFAULT 0`);
         }
+        const empCols = this.db.prepare(`PRAGMA table_info(employees)`).all();
+        if (!empCols.some((c) => c.name === "avatar_url")) {
+          this.db.exec(`ALTER TABLE employees ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''`);
+        }
         const now = Date.now();
         const existingAdmins = this.db.prepare(`SELECT id, username, is_active FROM employees WHERE role = 'admin' ORDER BY id ASC`).all();
         if (existingAdmins.length === 0) {
@@ -28567,6 +28571,7 @@ var init_dispatchDb = __esm({
           id: row.id,
           username: row.username,
           displayName: row.display_name,
+          avatarUrl: row.avatar_url || "",
           role: row.role,
           isActive: row.is_active === 1
         };
@@ -28589,7 +28594,7 @@ var init_dispatchDb = __esm({
         if (!token) return null;
         const now = Date.now();
         const row = this.db.prepare(
-          `SELECT s.token, s.expires_at_ms, e.id, e.username, e.display_name, e.role, e.is_active
+          `SELECT s.token, s.expires_at_ms, e.id, e.username, e.display_name, e.avatar_url, e.role, e.is_active
          FROM auth_sessions s
          JOIN employees e ON e.id = s.user_id
          WHERE s.token = ?
@@ -28607,8 +28612,45 @@ var init_dispatchDb = __esm({
           id: row.id,
           username: row.username,
           displayName: row.display_name,
+          avatarUrl: row.avatar_url || "",
           role: row.role,
           isActive: true
+        };
+      }
+      getAuthUserById(userId) {
+        const row = this.db.prepare(`SELECT id, username, display_name, avatar_url, role, is_active FROM employees WHERE id = ? LIMIT 1`).get(userId);
+        if (!row) return null;
+        return {
+          id: row.id,
+          username: row.username,
+          displayName: row.display_name,
+          avatarUrl: row.avatar_url || "",
+          role: row.role,
+          isActive: row.is_active === 1
+        };
+      }
+      updateOwnProfile(userId, patch) {
+        const current = this.getAuthUserById(userId);
+        if (!current) {
+          throw new Error("\u8D26\u53F7\u4E0D\u5B58\u5728");
+        }
+        const nextName = typeof patch.displayName === "string" ? patch.displayName.trim() : current.displayName;
+        if (!nextName) {
+          throw new Error("\u6635\u79F0\u4E0D\u80FD\u4E3A\u7A7A");
+        }
+        if (nextName.length > 32) {
+          throw new Error("\u6635\u79F0\u957F\u5EA6\u4E0D\u80FD\u8D85\u8FC7 32 \u4E2A\u5B57\u7B26");
+        }
+        const nextAvatar = typeof patch.avatarUrl === "string" ? patch.avatarUrl.trim() : current.avatarUrl || "";
+        const now = Date.now();
+        this.db.prepare(
+          `UPDATE employees SET display_name = ?, avatar_url = ?, updated_at_ms = ? WHERE id = ?`
+        ).run(nextName, nextAvatar, now, userId);
+        this.checkpointWal();
+        return {
+          ...current,
+          displayName: nextName,
+          avatarUrl: nextAvatar
         };
       }
       changeOwnPassword(userId, oldPassword, newPassword) {
@@ -29572,6 +29614,9 @@ __export(dispatchRoutes_exports, {
   extractAuthToken: () => extractAuthToken,
   isMobileUserAgent: () => isMobileUserAgent
 });
+import fs5 from "fs";
+import path5 from "path";
+import crypto4 from "crypto";
 function extractAuthToken(req) {
   const header = String(req.headers.authorization || "").trim();
   if (header.toLowerCase().startsWith("bearer ")) {
@@ -29610,9 +29655,27 @@ function createRequireRoleMiddleware(dispatchDb, requiredRole) {
     next();
   };
 }
+function matchesImageMagicBytes(buf, ext) {
+  if (buf.length < 12) return false;
+  if (ext === "png") {
+    return buf[0] === 137 && buf[1] === 80 && buf[2] === 78 && buf[3] === 71 && buf[4] === 13 && buf[5] === 10 && buf[6] === 26 && buf[7] === 10;
+  }
+  if (ext === "jpg") {
+    return buf[0] === 255 && buf[1] === 216 && buf[2] === 255;
+  }
+  if (ext === "gif") {
+    const hdr = buf.subarray(0, 6).toString("ascii");
+    return hdr === "GIF87a" || hdr === "GIF89a";
+  }
+  if (ext === "webp") {
+    return buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP";
+  }
+  return false;
+}
 function createDispatchRouter(options) {
-  const { dispatchDb, getCollectorStreamers, getCollectorRegion } = options;
+  const { dispatchDb, dataDir, getCollectorStreamers, getCollectorRegion } = options;
   const router = import_express.default.Router();
+  const avatarsDir = path5.join(dataDir || path5.join(process.cwd(), "data"), "uploads", "avatars");
   const requireAdmin = createRequireRoleMiddleware(dispatchDb, "admin");
   const requireStaff = createRequireRoleMiddleware(dispatchDb, "staff");
   router.get("/auth/setup-hint", (_req, res) => {
@@ -29664,6 +29727,107 @@ function createDispatchRouter(options) {
         error: err instanceof Error ? err.message : "\u4FEE\u6539\u5BC6\u7801\u5931\u8D25"
       });
     }
+  });
+  router.get("/auth/me/profile", (req, res) => {
+    const user = dispatchDb.validateToken(extractAuthToken(req));
+    if (!user) {
+      res.status(401).json({ error: "\u672A\u767B\u5F55\u6216\u4F1A\u8BDD\u5DF2\u8FC7\u671F" });
+      return;
+    }
+    res.json({ user });
+  });
+  router.patch("/auth/me/profile", (req, res) => {
+    const user = dispatchDb.validateToken(extractAuthToken(req));
+    if (!user) {
+      res.status(401).json({ error: "\u8BF7\u5148\u767B\u5F55\u540E\u518D\u4FEE\u6539\u4E2A\u4EBA\u8D44\u6599" });
+      return;
+    }
+    try {
+      const displayName = typeof req.body?.displayName === "string" ? req.body.displayName : void 0;
+      const updated = dispatchDb.updateOwnProfile(user.id, { displayName });
+      res.json({ ok: true, user: updated });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "\u4FDD\u5B58\u4E2A\u4EBA\u8D44\u6599\u5931\u8D25"
+      });
+    }
+  });
+  router.post("/auth/me/avatar", (req, res) => {
+    const user = dispatchDb.validateToken(extractAuthToken(req));
+    if (!user) {
+      res.status(401).json({ error: "\u8BF7\u5148\u767B\u5F55\u540E\u518D\u4E0A\u4F20\u5934\u50CF" });
+      return;
+    }
+    try {
+      const rawFilename = String(req.body?.filename || "").trim();
+      const dataUrl = String(req.body?.dataUrl || "").trim();
+      if (!rawFilename || /[\/\\]|\.\.|\0/.test(rawFilename) || rawFilename.length > 180) {
+        res.status(400).json({ error: "\u6587\u4EF6\u540D\u4E0D\u5408\u6CD5\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u56FE\u7247\u6587\u4EF6" });
+        return;
+      }
+      const extMatch = rawFilename.toLowerCase().match(/\.(png|jpe?g|webp|gif)$/);
+      if (!extMatch) {
+        res.status(400).json({ error: "\u4EC5\u652F\u6301 PNG\u3001JPG\u3001WEBP \u6216 GIF \u683C\u5F0F\u56FE\u7247" });
+        return;
+      }
+      const dataMatch = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/);
+      if (!dataMatch) {
+        res.status(400).json({ error: "\u56FE\u7247\u6570\u636E\u683C\u5F0F\u65E0\u6548\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u56FE\u7247" });
+        return;
+      }
+      const mimeInfo = ALLOWED_AVATAR_TYPES[dataMatch[1].toLowerCase()];
+      if (!mimeInfo) {
+        res.status(400).json({ error: "\u4E0D\u652F\u6301\u7684\u56FE\u7247\u7C7B\u578B\uFF0C\u8BF7\u4E0A\u4F20 PNG / JPG / WEBP / GIF" });
+        return;
+      }
+      const imageBuffer = Buffer.from(dataMatch[2], "base64");
+      if (imageBuffer.length === 0 || imageBuffer.length > MAX_AVATAR_BYTES) {
+        res.status(400).json({ error: "\u5934\u50CF\u6587\u4EF6\u5927\u5C0F\u5FC5\u987B\u5728 1B ~ 2MB \u4E4B\u95F4" });
+        return;
+      }
+      if (!matchesImageMagicBytes(imageBuffer, mimeInfo.ext)) {
+        res.status(400).json({ error: "\u6587\u4EF6\u5185\u5BB9\u6821\u9A8C\u672A\u901A\u8FC7\uFF0C\u8BF7\u4E0A\u4F20\u771F\u5B9E\u6709\u6548\u7684\u56FE\u7247\u6587\u4EF6" });
+        return;
+      }
+      fs5.mkdirSync(avatarsDir, { recursive: true });
+      const safeFilename = `avatar_${user.id}_${Date.now()}_${crypto4.randomBytes(6).toString("hex")}.${mimeInfo.ext}`;
+      const targetPath = path5.join(avatarsDir, safeFilename);
+      fs5.writeFileSync(targetPath, imageBuffer);
+      const prevUrl = user.avatarUrl || "";
+      const prevName = prevUrl.startsWith("/api/profile/avatars/") ? path5.basename(prevUrl) : "";
+      if (prevName && AVATAR_FILE_REGEX.test(prevName) && prevName !== safeFilename) {
+        try {
+          const prevPath = path5.join(avatarsDir, prevName);
+          if (fs5.existsSync(prevPath)) fs5.unlinkSync(prevPath);
+        } catch {
+        }
+      }
+      const avatarUrl = `/api/profile/avatars/${safeFilename}`;
+      const updated = dispatchDb.updateOwnProfile(user.id, { avatarUrl });
+      res.json({ ok: true, avatarUrl, user: updated });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "\u5934\u50CF\u4E0A\u4F20\u5931\u8D25"
+      });
+    }
+  });
+  router.get("/profile/avatars/:filename", (req, res) => {
+    const safeName = path5.basename(String(req.params.filename || ""));
+    if (!AVATAR_FILE_REGEX.test(safeName)) {
+      res.status(400).send("Invalid avatar filename");
+      return;
+    }
+    const fullPath = path5.join(avatarsDir, safeName);
+    if (!fs5.existsSync(fullPath)) {
+      res.status(404).send("Avatar not found");
+      return;
+    }
+    const ext = path5.extname(safeName).toLowerCase();
+    const contentType = ext === ".png" ? "image/png" : ext === ".jpg" ? "image/jpeg" : ext === ".webp" ? "image/webp" : "image/gif";
+    res.setHeader("Content-Type", contentType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    res.sendFile(fullPath);
   });
   router.get("/admin/dispatch/overview", requireAdmin, (_req, res) => {
     res.json({
@@ -29992,10 +30156,19 @@ function createDispatchRouter(options) {
   });
   return router;
 }
-var import_express;
+var import_express, MAX_AVATAR_BYTES, AVATAR_FILE_REGEX, ALLOWED_AVATAR_TYPES;
 var init_dispatchRoutes = __esm({
   "server/dispatchRoutes.ts"() {
     import_express = __toESM(require_express2(), 1);
+    MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+    AVATAR_FILE_REGEX = /^avatar_[0-9]+_[0-9]+_[a-f0-9]{12}\.(png|jpg|webp|gif)$/;
+    ALLOWED_AVATAR_TYPES = {
+      "image/png": { ext: "png", mime: "image/png" },
+      "image/jpeg": { ext: "jpg", mime: "image/jpeg" },
+      "image/jpg": { ext: "jpg", mime: "image/jpeg" },
+      "image/webp": { ext: "webp", mime: "image/webp" },
+      "image/gif": { ext: "gif", mime: "image/gif" }
+    };
   }
 });
 
@@ -30018,21 +30191,21 @@ __export(saasDb_exports, {
   verifyRemoteCommandSignature: () => verifyRemoteCommandSignature
 });
 import { createRequire as createRequire2 } from "module";
-import crypto4 from "crypto";
-import fs5 from "fs";
-import path5 from "path";
+import crypto5 from "crypto";
+import fs6 from "fs";
+import path6 from "path";
 function getDataEncryptionKey() {
   const raw = (process.env.SAAS_DATA_KEY || "").trim();
   if (!raw) return EPHEMERAL_FALLBACK_KEY;
   if (/^[0-9a-fA-F]{64}$/.test(raw)) return Buffer.from(raw, "hex");
-  return crypto4.createHash("sha256").update(raw).digest();
+  return crypto5.createHash("sha256").update(raw).digest();
 }
 function getCommandSigningSecret() {
   return (process.env.SAAS_CMD_SECRET || "").trim() || EPHEMERAL_CMD_SECRET;
 }
 function hashPasswordScrypt(password) {
-  const salt = crypto4.randomBytes(16).toString("hex");
-  const derived = crypto4.scryptSync(password, salt, 64).toString("hex");
+  const salt = crypto5.randomBytes(16).toString("hex");
+  const derived = crypto5.scryptSync(password, salt, 64).toString("hex");
   return `${salt}:${derived}`;
 }
 function verifyPasswordScrypt(password, storedHash) {
@@ -30042,23 +30215,23 @@ function verifyPasswordScrypt(password, storedHash) {
   const [salt, expectedHex] = parts;
   if (!salt || !expectedHex) return false;
   try {
-    const actual = crypto4.scryptSync(password, salt, 64);
+    const actual = crypto5.scryptSync(password, salt, 64);
     const expected = Buffer.from(expectedHex, "hex");
     if (actual.length !== expected.length) return false;
-    return crypto4.timingSafeEqual(actual, expected);
+    return crypto5.timingSafeEqual(actual, expected);
   } catch {
     return false;
   }
 }
 function sha256Hex(value) {
-  return crypto4.createHash("sha256").update(value || "").digest("hex");
+  return crypto5.createHash("sha256").update(value || "").digest("hex");
 }
 function encryptPii(plaintext) {
   const clean = (plaintext || "").trim();
   if (!clean) return "";
   if (clean.startsWith("enc:v1:")) return clean;
-  const iv = crypto4.randomBytes(12);
-  const cipher = crypto4.createCipheriv("aes-256-gcm", getDataEncryptionKey(), iv);
+  const iv = crypto5.randomBytes(12);
+  const cipher = crypto5.createCipheriv("aes-256-gcm", getDataEncryptionKey(), iv);
   const enc = Buffer.concat([cipher.update(clean, "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
   return `enc:v1:${iv.toString("hex")}:${tag.toString("hex")}:${enc.toString("hex")}`;
@@ -30068,7 +30241,7 @@ function decryptPii(ciphertext) {
   if (!ciphertext.startsWith("enc:v1:")) return ciphertext;
   try {
     const [, , ivHex, tagHex, encHex] = ciphertext.split(":");
-    const decipher = crypto4.createDecipheriv(
+    const decipher = crypto5.createDecipheriv(
       "aes-256-gcm",
       getDataEncryptionKey(),
       Buffer.from(ivHex, "hex")
@@ -30098,7 +30271,7 @@ function maskEmail(email) {
 }
 function signRemoteCommand(params) {
   const message = `${params.tenantId}|${params.commandType}|${params.idempotencyKey}|${params.expiresAt}|${params.payloadJson}`;
-  return crypto4.createHmac("sha256", getCommandSigningSecret()).update(message).digest("hex");
+  return crypto5.createHmac("sha256", getCommandSigningSecret()).update(message).digest("hex");
 }
 function verifyRemoteCommandSignature(cmd) {
   const expected = signRemoteCommand({
@@ -30111,7 +30284,7 @@ function verifyRemoteCommandSignature(cmd) {
   try {
     const a = Buffer.from(expected, "hex");
     const b = Buffer.from(cmd.signature || "", "hex");
-    return a.length === b.length && crypto4.timingSafeEqual(a, b);
+    return a.length === b.length && crypto5.timingSafeEqual(a, b);
   } catch {
     return false;
   }
@@ -30227,7 +30400,7 @@ function createCompatibleSqliteDb2(dbPath) {
 }
 function generateOrderNo() {
   const ts = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:TZ.]/g, "").slice(0, 14);
-  const rand = crypto4.randomBytes(3).toString("hex").toUpperCase();
+  const rand = crypto5.randomBytes(3).toString("hex").toUpperCase();
   return `GL${ts}${rand}`;
 }
 var require3, SaasApiError, EPHEMERAL_FALLBACK_KEY, EPHEMERAL_CMD_SECRET, DEFAULT_GLOBAL_POLICY, SaasDatabaseService;
@@ -30241,8 +30414,8 @@ var init_saasDb = __esm({
         this.statusCode = statusCode;
       }
     };
-    EPHEMERAL_FALLBACK_KEY = crypto4.randomBytes(32);
-    EPHEMERAL_CMD_SECRET = crypto4.randomBytes(32).toString("hex");
+    EPHEMERAL_FALLBACK_KEY = crypto5.randomBytes(32);
+    EPHEMERAL_CMD_SECRET = crypto5.randomBytes(32).toString("hex");
     DEFAULT_GLOBAL_POLICY = {
       allowedWindowStart: "00:00",
       allowedWindowEnd: "23:59",
@@ -30261,17 +30434,17 @@ var init_saasDb = __esm({
     };
     SaasDatabaseService = class {
       constructor(dataDir, rootDir) {
-        if (!fs5.existsSync(dataDir)) {
-          fs5.mkdirSync(dataDir, { recursive: true });
+        if (!fs6.existsSync(dataDir)) {
+          fs6.mkdirSync(dataDir, { recursive: true });
         }
-        const dbPath = path5.join(dataDir, "dispatch-system.sqlite");
-        this.schemaPath = path5.join(rootDir, "sql", "saas_licensing_schema.sql");
+        const dbPath = path6.join(dataDir, "dispatch-system.sqlite");
+        this.schemaPath = path6.join(rootDir, "sql", "saas_licensing_schema.sql");
         this.db = createCompatibleSqliteDb2(dbPath);
         this.initSchemaAndDefaults();
       }
       initSchemaAndDefaults() {
-        if (fs5.existsSync(this.schemaPath)) {
-          const sql = fs5.readFileSync(this.schemaPath, "utf-8");
+        if (fs6.existsSync(this.schemaPath)) {
+          const sql = fs6.readFileSync(this.schemaPath, "utf-8");
           this.db.exec(sql);
         }
         const now = Date.now();
@@ -30744,7 +30917,7 @@ var init_saasDb = __esm({
         const startAt = input.startAt ? Number(input.startAt) : now;
         const durationMonths = Math.max(1, Math.floor(Number(input.durationMonths || plan.durationMonths || 1)));
         const expireAt = input.expireAt ? Number(input.expireAt) : addNaturalMonths(startAt, durationMonths);
-        const agentToken = `glt_${crypto4.randomBytes(24).toString("hex")}`;
+        const agentToken = `glt_${crypto5.randomBytes(24).toString("hex")}`;
         const orderNo = generateOrderNo();
         let newTenantId = 0;
         let newOrderId = 0;
@@ -30964,7 +31137,7 @@ var init_saasDb = __esm({
         let newAgentToken;
         this.db.transaction(() => {
           if (opts?.reprovisionActive) {
-            newAgentToken = `glt_${crypto4.randomBytes(24).toString("hex")}`;
+            newAgentToken = `glt_${crypto5.randomBytes(24).toString("hex")}`;
             const nextExpire = opts.expireAt || (raw.expire_at && Number(raw.expire_at) > now ? Number(raw.expire_at) : addNaturalMonths(now, 1));
             this.db.prepare(`
             UPDATE tenants SET
@@ -31043,7 +31216,7 @@ var init_saasDb = __esm({
         const raw = this.db.prepare(`SELECT * FROM tenants WHERE id = ?`).get(tenantId);
         if (!raw) throw new SaasApiError("ERR_NOT_FOUND", "\u79DF\u6237\u4E0D\u5B58\u5728", 404);
         const now = Date.now();
-        const newToken = `glt_${crypto4.randomBytes(24).toString("hex")}`;
+        const newToken = `glt_${crypto5.randomBytes(24).toString("hex")}`;
         this.db.transaction(() => {
           this.db.prepare(`UPDATE tenants SET agent_token_hash = ?, token_version = token_version + 1, updated_at = ? WHERE id = ?`).run(sha256Hex(newToken), now, tenantId);
           this.db.prepare(`UPDATE tenant_devices SET status = 'revoked', token_hash = '' WHERE tenant_id = ?`).run(tenantId);
@@ -31094,7 +31267,7 @@ var init_saasDb = __esm({
         const expiresAt = now + Math.max(30, Math.min(86400, Number(params.ttlSeconds || 600))) * 1e3;
         const payloadObj = params.payload || {};
         const payloadJson = JSON.stringify(payloadObj);
-        const idempotencyKey = crypto4.randomBytes(16).toString("hex");
+        const idempotencyKey = crypto5.randomBytes(16).toString("hex");
         const signature = signRemoteCommand({
           tenantId: params.tenantId,
           commandType: params.commandType,
@@ -31363,8 +31536,8 @@ var init_saasDb = __esm({
           throw new SaasApiError("ERR_CREDENTIAL_CLEARED", "\u8D26\u53F7\u5F85\u91CD\u65B0\u5F00\u901A\uFF0C\u8BF7\u8054\u7CFB\u603B\u540E\u53F0", 403);
         }
         this.clearLoginFailures(limitKey);
-        const accessToken = `tacc_${crypto4.randomBytes(32).toString("hex")}`;
-        const refreshToken = `tref_${crypto4.randomBytes(32).toString("hex")}`;
+        const accessToken = `tacc_${crypto5.randomBytes(32).toString("hex")}`;
+        const refreshToken = `tref_${crypto5.randomBytes(32).toString("hex")}`;
         const sessionExpiresAt = now + 24 * 3600 * 1e3;
         const tenantId = Number(raw.id);
         this.db.prepare(`
@@ -32570,8 +32743,8 @@ var init_saasRoutes = __esm({
 // server.ts
 var import_express3 = __toESM(require_express2(), 1);
 import http2 from "http";
-import path6 from "path";
-import fs6 from "fs";
+import path7 from "path";
+import fs7 from "fs";
 import { fileURLToPath } from "url";
 import os from "os";
 
@@ -41387,11 +41560,11 @@ function getInstallerTargetPayload(rootDir, version, target) {
 
 // server.ts
 var __filename = fileURLToPath(import.meta.url);
-var __dirname = path6.dirname(__filename);
-var APP_ROOT_DIR = process.env.GL_ROOT_DIR ? path6.resolve(process.env.GL_ROOT_DIR) : __dirname;
-var DATA_DIR = process.env.GL_DATA_DIR ? path6.resolve(process.env.GL_DATA_DIR) : path6.join(APP_ROOT_DIR, "data");
-var EXPORTS_DIR = path6.join(DATA_DIR, "exports");
-var STORE_PATH = path6.join(DATA_DIR, "collector-store-v3.json");
+var __dirname = path7.dirname(__filename);
+var APP_ROOT_DIR = process.env.GL_ROOT_DIR ? path7.resolve(process.env.GL_ROOT_DIR) : __dirname;
+var DATA_DIR = process.env.GL_DATA_DIR ? path7.resolve(process.env.GL_DATA_DIR) : path7.join(APP_ROOT_DIR, "data");
+var EXPORTS_DIR = path7.join(DATA_DIR, "exports");
+var STORE_PATH = path7.join(DATA_DIR, "collector-store-v3.json");
 var MAX_VERIFY_BATCH_SIZE = 30;
 var DEFAULT_COLLECT_REGION = "https://www.tikleap.com";
 function pad22(n) {
@@ -41490,16 +41663,16 @@ function buildInitialStoreV3() {
 function loadStore() {
   const candidates = [STORE_PATH, `${STORE_PATH}.bak`];
   try {
-    if (!fs6.existsSync(DATA_DIR)) {
-      fs6.mkdirSync(DATA_DIR, { recursive: true });
+    if (!fs7.existsSync(DATA_DIR)) {
+      fs7.mkdirSync(DATA_DIR, { recursive: true });
     }
-    if (!fs6.existsSync(EXPORTS_DIR)) {
-      fs6.mkdirSync(EXPORTS_DIR, { recursive: true });
+    if (!fs7.existsSync(EXPORTS_DIR)) {
+      fs7.mkdirSync(EXPORTS_DIR, { recursive: true });
     }
     for (const candidatePath of candidates) {
-      if (!fs6.existsSync(candidatePath)) continue;
+      if (!fs7.existsSync(candidatePath)) continue;
       try {
-        const parsed = JSON.parse(fs6.readFileSync(candidatePath, "utf-8"));
+        const parsed = JSON.parse(fs7.readFileSync(candidatePath, "utf-8"));
         if (parsed && parsed.version === 3) {
           parsed.config.lockPcLocation = true;
           parsed.config.proxyUrl = "";
@@ -41534,9 +41707,9 @@ function loadStore() {
           }
           parsed.config.installedVersion = "61011.5.0";
           parsed.config.latestVersion = "61011.5.0";
-          const sessionsDir = path6.join(DATA_DIR, "sessions");
-          parsed.config.ttLoggedIn = Boolean(parsed.config.ttLoggedIn) && fs6.existsSync(path6.join(sessionsDir, "session-tt-live.json"));
-          parsed.config.backstageLoggedIn = Boolean(parsed.config.backstageLoggedIn) && fs6.existsSync(path6.join(sessionsDir, "session-backstage.json"));
+          const sessionsDir = path7.join(DATA_DIR, "sessions");
+          parsed.config.ttLoggedIn = Boolean(parsed.config.ttLoggedIn) && fs7.existsSync(path7.join(sessionsDir, "session-tt-live.json"));
+          parsed.config.backstageLoggedIn = Boolean(parsed.config.backstageLoggedIn) && fs7.existsSync(path7.join(sessionsDir, "session-backstage.json"));
           if (parsed.stats.advancedAvailableTotal === void 0) {
             parsed.stats.advancedAvailableTotal = parsed.streamers.filter(
               (s) => s.verifyStatus === "advanced_invitable"
@@ -41557,20 +41730,20 @@ function loadStore() {
 }
 var pendingSaveTimer = null;
 function writeStoreAtomic(store) {
-  if (!fs6.existsSync(DATA_DIR)) {
-    fs6.mkdirSync(DATA_DIR, { recursive: true });
+  if (!fs7.existsSync(DATA_DIR)) {
+    fs7.mkdirSync(DATA_DIR, { recursive: true });
   }
   const payload = JSON.stringify(store, null, 2);
   const tmpPath = `${STORE_PATH}.tmp`;
   const bakPath = `${STORE_PATH}.bak`;
-  fs6.writeFileSync(tmpPath, payload, "utf-8");
-  if (fs6.existsSync(STORE_PATH)) {
+  fs7.writeFileSync(tmpPath, payload, "utf-8");
+  if (fs7.existsSync(STORE_PATH)) {
     try {
-      fs6.copyFileSync(STORE_PATH, bakPath);
+      fs7.copyFileSync(STORE_PATH, bakPath);
     } catch {
     }
   }
-  fs6.renameSync(tmpPath, STORE_PATH);
+  fs7.renameSync(tmpPath, STORE_PATH);
 }
 function saveStoreNow(store) {
   if (pendingSaveTimer) {
@@ -41632,7 +41805,7 @@ async function startServer() {
   const APP_EDITION = process.env.APP_EDITION === "collector" ? "collector" : "master";
   const masterSyncBaseUrl = (process.env.MASTER_SYNC_URL || (APP_EDITION === "collector" ? "http://127.0.0.1:3000" : "")).trim().replace(/\/$/, "");
   if (process.env.GL_DESKTOP_PACKAGED !== "1") {
-    ensurePwaIcons(path6.join(APP_ROOT_DIR, "public"));
+    ensurePwaIcons(path7.join(APP_ROOT_DIR, "public"));
   }
   const store = loadStore();
   let dispatchDb = null;
@@ -42053,7 +42226,7 @@ async function startServer() {
     return { scraped, created, updated };
   };
   const browserEngine = new RealBrowserEngine({
-    dataDir: path6.join(DATA_DIR, "sessions"),
+    dataDir: path7.join(DATA_DIR, "sessions"),
     initialRegion: store.config.region,
     onStreamersDiscovered: (items) => {
       ingestRealStreamers(items);
@@ -42402,11 +42575,11 @@ async function startServer() {
       res.status(500).json({ ok: false, error: String(err) });
     }
   });
-  const DOWNLOADS_DIR = path6.join(DATA_DIR, "installers");
+  const DOWNLOADS_DIR = path7.join(DATA_DIR, "installers");
   app.use("/downloads", import_express3.default.static(DOWNLOADS_DIR));
   app.get("/download/all-in-one.zip", async (_req, res) => {
-    const directFile = path6.join(DOWNLOADS_DIR, "all-in-one.zip");
-    if (fs6.existsSync(directFile)) {
+    const directFile = path7.join(DOWNLOADS_DIR, "all-in-one.zip");
+    if (fs7.existsSync(directFile)) {
       res.setHeader("Content-Type", "application/zip");
       res.setHeader(
         "Content-Disposition",
@@ -42418,8 +42591,8 @@ async function startServer() {
     await streamAllInOneBundleZip(APP_ROOT_DIR, store.config.installedVersion, res);
   });
   app.get("/download/collector.exe", async (req, res) => {
-    const directFile = path6.join(DOWNLOADS_DIR, "collector.exe");
-    if (fs6.existsSync(directFile)) {
+    const directFile = path7.join(DOWNLOADS_DIR, "collector.exe");
+    if (fs7.existsSync(directFile)) {
       res.setHeader("Content-Type", "application/vnd.microsoft.portable-executable");
       res.setHeader(
         "Content-Disposition",
@@ -42431,8 +42604,8 @@ async function startServer() {
     await streamInstallerPackage(APP_ROOT_DIR, store.config.installedVersion, "collector", req, res, "exe");
   });
   app.get("/download/master.exe", async (req, res) => {
-    const directFile = path6.join(DOWNLOADS_DIR, "master.exe");
-    if (fs6.existsSync(directFile)) {
+    const directFile = path7.join(DOWNLOADS_DIR, "master.exe");
+    if (fs7.existsSync(directFile)) {
       res.setHeader("Content-Type", "application/vnd.microsoft.portable-executable");
       res.setHeader(
         "Content-Disposition",
@@ -42444,8 +42617,8 @@ async function startServer() {
     await streamInstallerPackage(APP_ROOT_DIR, store.config.installedVersion, "master", req, res, "exe");
   });
   app.get("/download/collector.zip", async (req, res) => {
-    const directFile = path6.join(DOWNLOADS_DIR, "collector.zip");
-    if (fs6.existsSync(directFile)) {
+    const directFile = path7.join(DOWNLOADS_DIR, "collector.zip");
+    if (fs7.existsSync(directFile)) {
       res.setHeader("Content-Type", "application/zip");
       res.setHeader(
         "Content-Disposition",
@@ -42457,8 +42630,8 @@ async function startServer() {
     await streamInstallerPackage(APP_ROOT_DIR, store.config.installedVersion, "collector", req, res, "zip");
   });
   app.get("/download/master.zip", async (req, res) => {
-    const directFile = path6.join(DOWNLOADS_DIR, "master.zip");
-    if (fs6.existsSync(directFile)) {
+    const directFile = path7.join(DOWNLOADS_DIR, "master.zip");
+    if (fs7.existsSync(directFile)) {
       res.setHeader("Content-Type", "application/zip");
       res.setHeader(
         "Content-Disposition",
@@ -42470,9 +42643,9 @@ async function startServer() {
     await streamInstallerPackage(APP_ROOT_DIR, store.config.installedVersion, "master", req, res, "zip");
   });
   app.get("/api/exports/download/:filename", (req, res) => {
-    const safeName = path6.basename(String(req.params.filename || ""));
-    const fullPath = path6.join(EXPORTS_DIR, safeName);
-    if (!safeName || !fs6.existsSync(fullPath)) {
+    const safeName = path7.basename(String(req.params.filename || ""));
+    const fullPath = path7.join(EXPORTS_DIR, safeName);
+    if (!safeName || !fs7.existsSync(fullPath)) {
       res.status(404).send("\u5BFC\u51FA\u6587\u4EF6\u4E0D\u5B58\u5728\u6216\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u751F\u6210\u5BFC\u51FA\u6587\u4EF6");
       return;
     }
@@ -42514,6 +42687,7 @@ async function startServer() {
       "/api",
       dispatchRoutesMod.createDispatchRouter({
         dispatchDb,
+        dataDir: DATA_DIR,
         getCollectorStreamers: () => store.streamers,
         getCollectorRegion: () => store.config.region || "AUTO"
       })
@@ -42829,13 +43003,13 @@ async function startServer() {
     }
   });
   app.get("/api/backstage/screenshots/:filename", (req, res) => {
-    const filename = path6.basename(req.params.filename);
+    const filename = path7.basename(req.params.filename);
     const candidatePaths = [
-      path6.join(DATA_DIR, "sessions", "screenshots", filename),
-      path6.join(DATA_DIR, "screenshots", filename)
+      path7.join(DATA_DIR, "sessions", "screenshots", filename),
+      path7.join(DATA_DIR, "screenshots", filename)
     ];
     for (const p of candidatePaths) {
-      if (fs6.existsSync(p)) {
+      if (fs7.existsSync(p)) {
         return res.sendFile(p);
       }
     }
@@ -43432,19 +43606,19 @@ async function startServer() {
       externalBridgeState.errorLogs = [];
       browserEngine.clearAutomationLogs();
       browserEngine.stopAutomationPipeline("\u7CFB\u7EDF\u5DF2\u6267\u884C\u5168\u91CF\u6E05\u96F6\u5E76\u91CD\u65B0\u521D\u59CB\u5316");
-      if (fs6.existsSync(EXPORTS_DIR)) {
-        for (const f of fs6.readdirSync(EXPORTS_DIR)) {
+      if (fs7.existsSync(EXPORTS_DIR)) {
+        for (const f of fs7.readdirSync(EXPORTS_DIR)) {
           try {
-            fs6.unlinkSync(path6.join(EXPORTS_DIR, f));
+            fs7.unlinkSync(path7.join(EXPORTS_DIR, f));
           } catch {
           }
         }
       }
-      const sessionsDir = path6.join(DATA_DIR, "sessions");
-      if (fs6.existsSync(sessionsDir)) {
-        for (const f of fs6.readdirSync(sessionsDir)) {
+      const sessionsDir = path7.join(DATA_DIR, "sessions");
+      if (fs7.existsSync(sessionsDir)) {
+        for (const f of fs7.readdirSync(sessionsDir)) {
           try {
-            fs6.rmSync(path6.join(sessionsDir, f), { recursive: true, force: true });
+            fs7.rmSync(path7.join(sessionsDir, f), { recursive: true, force: true });
           } catch {
           }
         }
@@ -43454,8 +43628,8 @@ async function startServer() {
           keepSessionToken: bearerToken || void 0
         });
       }
-      if (!fs6.existsSync(DATA_DIR)) {
-        fs6.mkdirSync(DATA_DIR, { recursive: true });
+      if (!fs7.existsSync(DATA_DIR)) {
+        fs7.mkdirSync(DATA_DIR, { recursive: true });
       }
       saveStoreNow(store);
       res.json({
@@ -43829,8 +44003,8 @@ async function startServer() {
     const csvContent = "\uFEFF" + [headers, ...csvLines].map(
       (row) => row.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(",")
     ).join("\r\n");
-    if (!fs6.existsSync(EXPORTS_DIR)) {
-      fs6.mkdirSync(EXPORTS_DIR, { recursive: true });
+    if (!fs7.existsSync(EXPORTS_DIR)) {
+      fs7.mkdirSync(EXPORTS_DIR, { recursive: true });
     }
     const now = Date.now();
     const d = new Date(now);
@@ -43839,8 +44013,8 @@ async function startServer() {
     )}${pad22(d.getMinutes())}${pad22(d.getSeconds())}`;
     const prefix = scope === "invitable" ? "qualified_invitable" : "all_streamers";
     const filename = `${prefix}_${stamp}_${rowsSource.length}.csv`;
-    const fullPath = path6.join(EXPORTS_DIR, filename);
-    fs6.writeFileSync(fullPath, csvContent, "utf-8");
+    const fullPath = path7.join(EXPORTS_DIR, filename);
+    fs7.writeFileSync(fullPath, csvContent, "utf-8");
     const sizeBytes = Buffer.byteLength(csvContent, "utf-8");
     const record = {
       id: `exp-${now}`,
@@ -43856,8 +44030,8 @@ async function startServer() {
     if (store.exportFiles.length > 30) {
       const removed = store.exportFiles.pop();
       if (removed) {
-        const oldPath = path6.join(EXPORTS_DIR, removed.filename);
-        if (fs6.existsSync(oldPath)) fs6.unlinkSync(oldPath);
+        const oldPath = path7.join(EXPORTS_DIR, removed.filename);
+        if (fs7.existsSync(oldPath)) fs7.unlinkSync(oldPath);
       }
     }
     saveStore(store);
@@ -44006,7 +44180,7 @@ async function startServer() {
       dailyVerifyUsed
     });
   });
-  const distPath = path6.join(APP_ROOT_DIR, "dist");
+  const distPath = path7.join(APP_ROOT_DIR, "dist");
   let viteAttached = false;
   if (process.env.NODE_ENV !== "production") {
     try {
@@ -44018,7 +44192,7 @@ async function startServer() {
       app.use(vite.middlewares);
       viteAttached = true;
     } catch {
-      if (!fs6.existsSync(path6.join(distPath, "index.html"))) {
+      if (!fs7.existsSync(path7.join(distPath, "index.html"))) {
         throw new Error("Vite dev server unavailable and prebuilt dist/index.html missing");
       }
     }
@@ -44027,7 +44201,7 @@ async function startServer() {
     app.use(import_express3.default.static(distPath));
     app.get("*", (_req, res) => {
       res.setHeader("Cache-Control", "no-store");
-      res.sendFile(path6.join(distPath, "index.html"));
+      res.sendFile(path7.join(distPath, "index.html"));
     });
   }
   const PORT = Number(process.env.PORT) || (APP_EDITION === "collector" ? 3010 : 3e3);

@@ -22,6 +22,7 @@ export interface AuthUser {
   id: number;
   username: string;
   displayName: string;
+  avatarUrl?: string;
   role: UserRole;
   isActive: boolean;
 }

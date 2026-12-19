@@ -1,5 +1,8 @@
 import express from 'express';
 import type { Request, Response, NextFunction, Router } from 'express';
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
 import type { DispatchDatabaseService } from './dispatchDb.ts';
 import type { StreamerRecord } from '../src/types.ts';
 import type {
@@ -61,13 +64,56 @@ export function createRequireRoleMiddleware(
   };
 }
 
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+const AVATAR_FILE_REGEX = /^avatar_[0-9]+_[0-9]+_[a-f0-9]{12}\.(png|jpg|webp|gif)$/;
+
+const ALLOWED_AVATAR_TYPES: Record<string, { ext: 'png' | 'jpg' | 'webp' | 'gif'; mime: string }> = {
+  'image/png': { ext: 'png', mime: 'image/png' },
+  'image/jpeg': { ext: 'jpg', mime: 'image/jpeg' },
+  'image/jpg': { ext: 'jpg', mime: 'image/jpeg' },
+  'image/webp': { ext: 'webp', mime: 'image/webp' },
+  'image/gif': { ext: 'gif', mime: 'image/gif' },
+};
+
+function matchesImageMagicBytes(buf: Buffer, ext: 'png' | 'jpg' | 'webp' | 'gif'): boolean {
+  if (buf.length < 12) return false;
+  if (ext === 'png') {
+    return (
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47 &&
+      buf[4] === 0x0d &&
+      buf[5] === 0x0a &&
+      buf[6] === 0x1a &&
+      buf[7] === 0x0a
+    );
+  }
+  if (ext === 'jpg') {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (ext === 'gif') {
+    const hdr = buf.subarray(0, 6).toString('ascii');
+    return hdr === 'GIF87a' || hdr === 'GIF89a';
+  }
+  if (ext === 'webp') {
+    return (
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  return false;
+}
+
 export function createDispatchRouter(options: {
   dispatchDb: DispatchDatabaseService;
+  dataDir?: string;
   getCollectorStreamers: () => StreamerRecord[];
   getCollectorRegion?: () => string;
 }): Router {
-  const { dispatchDb, getCollectorStreamers, getCollectorRegion } = options;
+  const { dispatchDb, dataDir, getCollectorStreamers, getCollectorRegion } = options;
   const router = express.Router();
+  const avatarsDir = path.join(dataDir || path.join(process.cwd(), 'data'), 'uploads', 'avatars');
 
   const requireAdmin = createRequireRoleMiddleware(dispatchDb, 'admin');
   const requireStaff = createRequireRoleMiddleware(dispatchDb, 'staff');
@@ -128,6 +174,134 @@ export function createDispatchRouter(options: {
         error: err instanceof Error ? err.message : '修改密码失败',
       });
     }
+  });
+
+  // ==================== 个人资料（昵称与头像上传，存于可写数据目录） ====================
+
+  router.get('/auth/me/profile', (req: Request, res: Response) => {
+    const user = dispatchDb.validateToken(extractAuthToken(req));
+    if (!user) {
+      res.status(401).json({ error: '未登录或会话已过期' });
+      return;
+    }
+    res.json({ user });
+  });
+
+  router.patch('/auth/me/profile', (req: Request, res: Response) => {
+    const user = dispatchDb.validateToken(extractAuthToken(req));
+    if (!user) {
+      res.status(401).json({ error: '请先登录后再修改个人资料' });
+      return;
+    }
+    try {
+      const displayName =
+        typeof req.body?.displayName === 'string' ? req.body.displayName : undefined;
+      const updated = dispatchDb.updateOwnProfile(user.id, { displayName });
+      res.json({ ok: true, user: updated });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : '保存个人资料失败',
+      });
+    }
+  });
+
+  router.post('/auth/me/avatar', (req: Request, res: Response) => {
+    const user = dispatchDb.validateToken(extractAuthToken(req));
+    if (!user) {
+      res.status(401).json({ error: '请先登录后再上传头像' });
+      return;
+    }
+    try {
+      const rawFilename = String(req.body?.filename || '').trim();
+      const dataUrl = String(req.body?.dataUrl || '').trim();
+
+      if (!rawFilename || /[\/\\]|\.\.|\0/.test(rawFilename) || rawFilename.length > 180) {
+        res.status(400).json({ error: '文件名不合法，请重新选择图片文件' });
+        return;
+      }
+
+      const extMatch = rawFilename.toLowerCase().match(/\.(png|jpe?g|webp|gif)$/);
+      if (!extMatch) {
+        res.status(400).json({ error: '仅支持 PNG、JPG、WEBP 或 GIF 格式图片' });
+        return;
+      }
+
+      const dataMatch = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/);
+      if (!dataMatch) {
+        res.status(400).json({ error: '图片数据格式无效，请重新选择图片' });
+        return;
+      }
+
+      const mimeInfo = ALLOWED_AVATAR_TYPES[dataMatch[1].toLowerCase()];
+      if (!mimeInfo) {
+        res.status(400).json({ error: '不支持的图片类型，请上传 PNG / JPG / WEBP / GIF' });
+        return;
+      }
+
+      const imageBuffer = Buffer.from(dataMatch[2], 'base64');
+      if (imageBuffer.length === 0 || imageBuffer.length > MAX_AVATAR_BYTES) {
+        res.status(400).json({ error: '头像文件大小必须在 1B ~ 2MB 之间' });
+        return;
+      }
+
+      if (!matchesImageMagicBytes(imageBuffer, mimeInfo.ext)) {
+        res.status(400).json({ error: '文件内容校验未通过，请上传真实有效的图片文件' });
+        return;
+      }
+
+      fs.mkdirSync(avatarsDir, { recursive: true });
+      const safeFilename = `avatar_${user.id}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}.${mimeInfo.ext}`;
+      const targetPath = path.join(avatarsDir, safeFilename);
+      fs.writeFileSync(targetPath, imageBuffer);
+
+      // 删除该用户旧头像文件，避免磁盘堆积
+      const prevUrl = user.avatarUrl || '';
+      const prevName = prevUrl.startsWith('/api/profile/avatars/')
+        ? path.basename(prevUrl)
+        : '';
+      if (prevName && AVATAR_FILE_REGEX.test(prevName) && prevName !== safeFilename) {
+        try {
+          const prevPath = path.join(avatarsDir, prevName);
+          if (fs.existsSync(prevPath)) fs.unlinkSync(prevPath);
+        } catch {
+          // ignore cleanup errors
+        }
+      }
+
+      const avatarUrl = `/api/profile/avatars/${safeFilename}`;
+      const updated = dispatchDb.updateOwnProfile(user.id, { avatarUrl });
+      res.json({ ok: true, avatarUrl, user: updated });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : '头像上传失败',
+      });
+    }
+  });
+
+  router.get('/profile/avatars/:filename', (req: Request, res: Response) => {
+    const safeName = path.basename(String(req.params.filename || ''));
+    if (!AVATAR_FILE_REGEX.test(safeName)) {
+      res.status(400).send('Invalid avatar filename');
+      return;
+    }
+    const fullPath = path.join(avatarsDir, safeName);
+    if (!fs.existsSync(fullPath)) {
+      res.status(404).send('Avatar not found');
+      return;
+    }
+    const ext = path.extname(safeName).toLowerCase();
+    const contentType =
+      ext === '.png'
+        ? 'image/png'
+        : ext === '.jpg'
+        ? 'image/jpeg'
+        : ext === '.webp'
+        ? 'image/webp'
+        : 'image/gif';
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.sendFile(fullPath);
   });
 
   // ==================== 总管理员后台接口 (/api/admin/dispatch/*) ====================

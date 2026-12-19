@@ -27,6 +27,7 @@ import { AdminDispatchView } from './components/AdminDispatchView';
 import { StaffMobilePortal } from './components/StaffMobilePortal';
 import { SaasAdminView } from './components/SaasAdminView';
 import { TenantPortalView } from './components/TenantPortalView';
+import { ProfileView } from './components/ProfileView';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 
 const SIDEBAR_NAV_ITEMS: Array<{
@@ -650,8 +651,34 @@ export default function App() {
             })}
           </nav>
 
-          {/* 底部安装包与退出登录 */}
+          {/* 底部个人资料、安装包与退出登录 */}
           <div className="border-t border-slate-200/80 p-2 space-y-0.5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('profile')}
+              title={!sidebarExpanded ? `个人资料 (${adminUser.displayName})` : undefined}
+              className={`w-full h-10 px-2 rounded-md flex items-center gap-2.5 text-xs transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'profile'
+                  ? 'bg-slate-900 text-white font-medium'
+                  : 'text-slate-700 hover:bg-slate-200/60 hover:text-slate-900'
+              }`}
+            >
+              <span className="w-6 h-6 rounded-full overflow-hidden bg-slate-200 border border-slate-300/70 flex items-center justify-center shrink-0 text-[11px] font-semibold text-slate-600">
+                {adminUser.avatarUrl ? (
+                  <img
+                    src={adminUser.avatarUrl}
+                    alt={adminUser.displayName}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  (adminUser.displayName || adminUser.username || 'U').slice(0, 1).toUpperCase()
+                )}
+              </span>
+              {sidebarExpanded && (
+                <span className="truncate">{adminUser.displayName || adminUser.username}</span>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() => setActiveTab('installer')}
@@ -732,6 +759,15 @@ export default function App() {
           {activeTab === 'installer' && (
             <InstallerCenterView
               installedVersion={config.installedVersion}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'profile' && (
+            <ProfileView
+              user={adminUser}
+              isMasterEdition={appEdition === 'master'}
+              onUserUpdated={(next) => setAdminUser(next)}
               onNotify={notify}
             />
           )}

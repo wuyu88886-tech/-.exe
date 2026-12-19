@@ -131,6 +131,7 @@ interface RawEmployeeRow {
   id: number;
   username: string;
   display_name: string;
+  avatar_url?: string;
   password_hash: string;
   role: UserRole;
   is_active: number;
@@ -295,6 +296,13 @@ export class DispatchDatabaseService {
     }
     if (!cols.some((c) => c.name === 'today_revenue')) {
       this.db.exec(`ALTER TABLE streamer_assignments ADD COLUMN today_revenue REAL NOT NULL DEFAULT 0`);
+    }
+
+    const empCols = this.db
+      .prepare(`PRAGMA table_info(employees)`)
+      .all() as Array<{ name: string }>;
+    if (!empCols.some((c) => c.name === 'avatar_url')) {
+      this.db.exec(`ALTER TABLE employees ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''`);
     }
 
     const now = Date.now();
@@ -471,6 +479,7 @@ export class DispatchDatabaseService {
       id: row.id,
       username: row.username,
       displayName: row.display_name,
+      avatarUrl: row.avatar_url || '',
       role: row.role,
       isActive: row.is_active === 1,
     };
@@ -499,7 +508,7 @@ export class DispatchDatabaseService {
     const now = Date.now();
     const row = this.db
       .prepare(
-        `SELECT s.token, s.expires_at_ms, e.id, e.username, e.display_name, e.role, e.is_active
+        `SELECT s.token, s.expires_at_ms, e.id, e.username, e.display_name, e.avatar_url, e.role, e.is_active
          FROM auth_sessions s
          JOIN employees e ON e.id = s.user_id
          WHERE s.token = ?
@@ -512,6 +521,7 @@ export class DispatchDatabaseService {
           id: number;
           username: string;
           display_name: string;
+          avatar_url?: string;
           role: UserRole;
           is_active: number;
         }
@@ -534,8 +544,58 @@ export class DispatchDatabaseService {
       id: row.id,
       username: row.username,
       displayName: row.display_name,
+      avatarUrl: row.avatar_url || '',
       role: row.role,
       isActive: true,
+    };
+  }
+
+  public getAuthUserById(userId: number): AuthUser | null {
+    const row = this.db
+      .prepare(`SELECT id, username, display_name, avatar_url, role, is_active FROM employees WHERE id = ? LIMIT 1`)
+      .get(userId) as RawEmployeeRow | undefined;
+    if (!row) return null;
+    return {
+      id: row.id,
+      username: row.username,
+      displayName: row.display_name,
+      avatarUrl: row.avatar_url || '',
+      role: row.role,
+      isActive: row.is_active === 1,
+    };
+  }
+
+  public updateOwnProfile(
+    userId: number,
+    patch: { displayName?: string; avatarUrl?: string }
+  ): AuthUser {
+    const current = this.getAuthUserById(userId);
+    if (!current) {
+      throw new Error('账号不存在');
+    }
+    const nextName =
+      typeof patch.displayName === 'string'
+        ? patch.displayName.trim()
+        : current.displayName;
+    if (!nextName) {
+      throw new Error('昵称不能为空');
+    }
+    if (nextName.length > 32) {
+      throw new Error('昵称长度不能超过 32 个字符');
+    }
+    const nextAvatar =
+      typeof patch.avatarUrl === 'string' ? patch.avatarUrl.trim() : current.avatarUrl || '';
+    const now = Date.now();
+    this.db
+      .prepare(
+        `UPDATE employees SET display_name = ?, avatar_url = ?, updated_at_ms = ? WHERE id = ?`
+      )
+      .run(nextName, nextAvatar, now, userId);
+    this.checkpointWal();
+    return {
+      ...current,
+      displayName: nextName,
+      avatarUrl: nextAvatar,
     };
   }
 

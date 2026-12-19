@@ -1,4 +1,4 @@
-export type NavTabId = 'workbench' | 'streamers' | 'dispatch' | 'saas' | 'installer';
+export type NavTabId = 'workbench' | 'streamers' | 'dispatch' | 'saas' | 'installer' | 'profile';
 export type BrowserSlot = 'tt-live' | 'backstage';
 export type BrowserConnectionMode =
   | 'cdp_external'

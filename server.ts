@@ -1405,6 +1405,7 @@ async function startServer() {
       '/api',
       dispatchRoutesMod.createDispatchRouter({
         dispatchDb,
+        dataDir: DATA_DIR,
         getCollectorStreamers: () => store.streamers,
         getCollectorRegion: () => store.config.region || 'AUTO',
       })

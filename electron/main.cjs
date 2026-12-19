@@ -12,8 +12,8 @@ const {
 } = require('./browserLocator.cjs');
 const { DesktopLicenseGuard } = require('./licenseGuard.cjs');
 
-const APP_VERSION = app.getVersion() || '61011.5.0';
-const APP_TITLE = '金狮 TikTok 主播采集与分配系统';
+const APP_VERSION = app.getVersion() || '1.0.0';
+const APP_TITLE = '金狮TikTok采集系统';
 
 let mainWindow = null;
 let serverProc = null;
