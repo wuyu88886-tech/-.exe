@@ -57,24 +57,94 @@ function getCommandSigningSecret(): string {
 
 export function hashPasswordScrypt(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-  return `${salt}:${derived}`;
+  const keyLength = 64;
+  const cost = 16384;
+  const blockSize = 8;
+  const parallelism = 1;
+
+  const hash = crypto
+    .scryptSync(String(password), salt, keyLength, {
+      N: cost,
+      r: blockSize,
+      p: parallelism,
+      maxmem: 64 * 1024 * 1024,
+    })
+    .toString('hex');
+
+  return `scrypt$${cost}$${blockSize}$${parallelism}$${salt}$${hash}`;
 }
 
-export function verifyPasswordScrypt(password: string, storedHash: string): boolean {
-  if (!storedHash || !password) return false;
-  const parts = storedHash.split(':');
-  if (parts.length !== 2) return false;
-  const [salt, expectedHex] = parts;
-  if (!salt || !expectedHex) return false;
-  try {
-    const actual = crypto.scryptSync(password, salt, 64);
-    const expected = Buffer.from(expectedHex, 'hex');
-    if (actual.length !== expected.length) return false;
-    return crypto.timingSafeEqual(actual, expected);
-  } catch {
-    return false;
+export function verifyPasswordScrypt(password: string, stored: string): boolean {
+  const rawStored = String(stored || '');
+  const parts = rawStored.split('$');
+
+  if (parts.length === 6 && parts[0] === 'scrypt') {
+    try {
+      const cost = Number(parts[1]);
+      const blockSize = Number(parts[2]);
+      const parallelism = Number(parts[3]);
+      const salt = parts[4];
+      const expectedHash = Buffer.from(parts[5], 'hex');
+
+      if (
+        !Number.isInteger(cost) ||
+        cost < 2 ||
+        !Number.isInteger(blockSize) ||
+        blockSize < 1 ||
+        !Number.isInteger(parallelism) ||
+        parallelism < 1 ||
+        !salt ||
+        expectedHash.length !== 64
+      ) {
+        return false;
+      }
+
+      const actualHash = crypto.scryptSync(
+        String(password),
+        salt,
+        expectedHash.length,
+        {
+          N: cost,
+          r: blockSize,
+          p: parallelism,
+          maxmem: 64 * 1024 * 1024,
+        }
+      );
+
+      return crypto.timingSafeEqual(expectedHash, actualHash);
+    } catch {
+      return false;
+    }
   }
+
+  if (parts.length === 2 && parts[0] && parts[1]) {
+    try {
+      const salt = parts[0];
+      const expectedHash = Buffer.from(parts[1], 'hex');
+
+      if (expectedHash.length !== 64) {
+        return false;
+      }
+
+      const actualHash = crypto.scryptSync(
+        String(password),
+        salt,
+        expectedHash.length,
+        {
+          N: 16384,
+          r: 8,
+          p: 1,
+          maxmem: 64 * 1024 * 1024,
+        }
+      );
+
+      return crypto.timingSafeEqual(expectedHash, actualHash);
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
 }
 
 export function sha256Hex(value: string): string {
