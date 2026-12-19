@@ -198,6 +198,7 @@ function buildAppMenu(dirs) {
             if (mainWindow) {
               mainWindow.loadURL(`http://127.0.0.1:${currentConfig.port}`);
               mainWindow.focus();
+              主窗口.webContents.openDevTools({ mode: 'detach' });
             }
           },
         },
