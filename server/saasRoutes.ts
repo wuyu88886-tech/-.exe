@@ -1,11 +1,19 @@
 import express from 'express';
 import type { Request, Response, NextFunction, Router } from 'express';
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
 import type { DispatchDatabaseService } from './dispatchDb.ts';
 import {
   SaasApiError,
   type SaasDatabaseService,
 } from './saasDb.ts';
-import { extractAuthToken } from './dispatchRoutes.ts';
+import {
+  ALLOWED_AVATAR_TYPES,
+  MAX_AVATAR_BYTES,
+  extractAuthToken,
+  matchesImageMagicBytes,
+} from './dispatchRoutes.ts';
 import type { AuthUser } from '../src/dispatchTypes.ts';
 import type {
   PaymentMethod,
@@ -64,12 +72,57 @@ function extractAgentToken(req: Request): string {
   return String(req.body?.agentToken || req.query.agentToken || '').trim();
 }
 
+const TENANT_AVATAR_FILE_REGEX = /^tenant_[0-9]+_[0-9]+_[a-f0-9]{12}\.(png|jpg|webp|gif)$/;
+
+interface TenantProfileExtra {
+  displayName?: string;
+  avatarUrl?: string;
+  updatedAt?: number;
+}
+
 export function createSaasRouter(options: {
   saasDb: SaasDatabaseService;
   dispatchDb: DispatchDatabaseService;
+  dataDir?: string;
 }): Router {
-  const { saasDb, dispatchDb } = options;
+  const { saasDb, dispatchDb, dataDir } = options;
   const router = express.Router();
+  const baseDataDir = dataDir || path.join(process.cwd(), 'data');
+  const tenantProfilesPath = path.join(baseDataDir, 'tenant-profiles.json');
+  const avatarsDir = path.join(baseDataDir, 'uploads', 'avatars');
+
+  const readTenantProfiles = (): Record<string, TenantProfileExtra> => {
+    try {
+      if (!fs.existsSync(tenantProfilesPath)) return {};
+      const parsed = JSON.parse(fs.readFileSync(tenantProfilesPath, 'utf8'));
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, TenantProfileExtra>) : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const writeTenantProfiles = (profiles: Record<string, TenantProfileExtra>): void => {
+    fs.mkdirSync(baseDataDir, { recursive: true });
+    fs.writeFileSync(tenantProfilesPath, JSON.stringify(profiles, null, 2), 'utf8');
+  };
+
+  const enrichTenantProfile = (tenant: SaasTenantSummary): SaasTenantSummary => {
+    const extra = readTenantProfiles()[String(tenant.id)];
+    return {
+      ...tenant,
+      displayName: (extra?.displayName || '').trim() || tenant.tenantName,
+      avatarUrl: extra?.avatarUrl || '',
+    };
+  };
+
+  const forbidSubAdminPlatformAccess = (_req: Request, res: Response) => {
+    res.status(403).json({
+      ok: false,
+      code: 'ERR_FORBIDDEN',
+      error: '子后台无权访问授权订阅、套餐、卡密、续费、设备管理或平台配置接口，请联系平台总后台处理',
+      serverTimeMs: Date.now(),
+    });
+  };
 
   // ==================== 权限中间件 ====================
 
@@ -554,7 +607,12 @@ export function createSaasRouter(options: {
         ipAddress: meta.ipAddress,
         userAgent: meta.userAgent,
       });
-      res.json({ ok: true, ...result, serverTimeMs: Date.now() });
+      res.json({
+        ok: true,
+        ...result,
+        tenant: enrichTenantProfile(result.tenant),
+        serverTimeMs: Date.now(),
+      });
     } catch (err) {
       sendError(res, err);
     }
@@ -569,10 +627,103 @@ export function createSaasRouter(options: {
 
   const handleTenantProfile = (req: Request, res: Response) => {
     const t = (req as TenantReq).tenant!;
-    res.json({ ok: true, tenant: t, serverTimeMs: Date.now() });
+    res.json({ ok: true, tenant: enrichTenantProfile(t), serverTimeMs: Date.now() });
   };
   router.get('/tenant/auth/profile', requireTenantAuth, handleTenantProfile);
   router.get('/auth/profile', requireTenantAuth, handleTenantProfile);
+
+  router.patch('/tenant/auth/profile', requireTenantAuth, (req: Request, res: Response) => {
+    const t = (req as TenantReq).tenant!;
+    const rawName = typeof req.body?.displayName === 'string' ? req.body.displayName.trim() : '';
+    if (!rawName || rawName.length > 32) {
+      res.status(400).json({ ok: false, code: 'ERR_BAD_REQUEST', error: '昵称长度需在 1 ~ 32 个字符之间' });
+      return;
+    }
+    const profiles = readTenantProfiles();
+    const prev = profiles[String(t.id)] || {};
+    profiles[String(t.id)] = { ...prev, displayName: rawName, updatedAt: Date.now() };
+    writeTenantProfiles(profiles);
+    res.json({ ok: true, tenant: enrichTenantProfile(t), serverTimeMs: Date.now() });
+  });
+
+  router.post('/tenant/auth/avatar', requireTenantAuth, (req: Request, res: Response) => {
+    try {
+      const t = (req as TenantReq).tenant!;
+      const rawFilename = String(req.body?.filename || '').trim();
+      const dataUrl = String(req.body?.dataUrl || '').trim();
+      if (!rawFilename || /[\/\\]|\.\.|\0/.test(rawFilename) || rawFilename.length > 180) {
+        res.status(400).json({ ok: false, code: 'ERR_BAD_REQUEST', error: '文件名不合法，请重新选择图片' });
+        return;
+      }
+      if (!rawFilename.toLowerCase().match(/\.(png|jpe?g|webp|gif)$/)) {
+        res.status(400).json({ ok: false, code: 'ERR_BAD_REQUEST', error: '仅支持 PNG、JPG、WEBP 或 GIF 图片' });
+        return;
+      }
+      const dataMatch = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/);
+      if (!dataMatch) {
+        res.status(400).json({ ok: false, code: 'ERR_BAD_REQUEST', error: '图片数据格式无效，请重新选择' });
+        return;
+      }
+      const mimeInfo = ALLOWED_AVATAR_TYPES[dataMatch[1].toLowerCase()];
+      if (!mimeInfo) {
+        res.status(400).json({ ok: false, code: 'ERR_BAD_REQUEST', error: '不支持的图片格式' });
+        return;
+      }
+      const imageBuffer = Buffer.from(dataMatch[2], 'base64');
+      if (imageBuffer.length === 0 || imageBuffer.length > MAX_AVATAR_BYTES) {
+        res.status(400).json({ ok: false, code: 'ERR_BAD_REQUEST', error: '头像大小必须在 1B ~ 2MB 之间' });
+        return;
+      }
+      if (!matchesImageMagicBytes(imageBuffer, mimeInfo.ext)) {
+        res.status(400).json({ ok: false, code: 'ERR_BAD_REQUEST', error: '图片内容校验未通过，请选择真实图片文件' });
+        return;
+      }
+
+      fs.mkdirSync(avatarsDir, { recursive: true });
+      const safeFilename = `tenant_${t.id}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}.${mimeInfo.ext}`;
+      fs.writeFileSync(path.join(avatarsDir, safeFilename), imageBuffer);
+
+      const profiles = readTenantProfiles();
+      const prev = profiles[String(t.id)] || {};
+      const prevUrl = prev.avatarUrl || '';
+      const prevName = prevUrl.startsWith('/api/tenant/avatars/') ? path.basename(prevUrl) : '';
+      if (prevName && TENANT_AVATAR_FILE_REGEX.test(prevName) && prevName !== safeFilename) {
+        try {
+          const prevPath = path.join(avatarsDir, prevName);
+          if (fs.existsSync(prevPath)) fs.unlinkSync(prevPath);
+        } catch {
+          // ignore cleanup failure
+        }
+      }
+
+      const avatarUrl = `/api/tenant/avatars/${safeFilename}`;
+      profiles[String(t.id)] = { ...prev, avatarUrl, updatedAt: Date.now() };
+      writeTenantProfiles(profiles);
+      res.json({ ok: true, avatarUrl, tenant: enrichTenantProfile(t), serverTimeMs: Date.now() });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+
+  router.get('/tenant/avatars/:filename', (req: Request, res: Response) => {
+    const safeName = path.basename(String(req.params.filename || ''));
+    if (!TENANT_AVATAR_FILE_REGEX.test(safeName)) {
+      res.status(400).send('Invalid avatar filename');
+      return;
+    }
+    const fullPath = path.join(avatarsDir, safeName);
+    if (!fs.existsSync(fullPath)) {
+      res.status(404).send('Avatar not found');
+      return;
+    }
+    const ext = path.extname(safeName).toLowerCase();
+    const contentType =
+      ext === '.png' ? 'image/png' : ext === '.jpg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/gif';
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.sendFile(fullPath);
+  });
 
   router.post('/tenant/auth/change-password', requireTenantAuth, (req: Request, res: Response) => {
     try {
@@ -584,64 +735,21 @@ export function createSaasRouter(options: {
     }
   });
 
-  const handleSubStatus = (req: Request, res: Response) => {
-    const t = (req as TenantReq).tenant!;
-    const auth = saasDb.evaluateTaskAuthorization(t.id);
-    const detail = saasDb.getTenantDetail(t.id);
-    res.json({
-      ok: true,
-      tenant: detail.tenant,
-      authorization: auth,
-      orders: detail.recentOrders,
-      serverTimeMs: Date.now(),
-    });
-  };
-  router.get('/tenant/subscription/status', requireTenantAuth, handleSubStatus);
-  router.get('/subscription/status', requireTenantAuth, handleSubStatus);
-
-  const handleSubUsage = (req: Request, res: Response) => {
-    const t = (req as TenantReq).tenant!;
-    const items = saasDb.listUsageRecords({ tenantId: t.id, limit: Number(req.query.limit || 60) });
-    res.json({ ok: true, items, serverTimeMs: Date.now() });
-  };
-  router.get('/tenant/subscription/usage', requireTenantAuth, handleSubUsage);
-  router.get('/subscription/usage', requireTenantAuth, handleSubUsage);
-
-  router.get('/tenant/plans', requireTenantAuth, (_req: Request, res: Response) => {
-    res.json({ ok: true, items: saasDb.listPlans(true), serverTimeMs: Date.now() });
-  });
-
-  router.post('/tenant/orders', requireTenantAuth, (req: Request, res: Response) => {
-    try {
-      const t = (req as TenantReq).tenant!;
-      const order = saasDb.createOrder(
-        {
-          tenantId: t.id,
-          planId: Number(req.body?.planId),
-          paymentMethod: req.body?.paymentMethod as PaymentMethod | undefined,
-          proofRef: String(req.body?.proofRef || ''),
-          durationMonths: req.body?.durationMonths ? Number(req.body.durationMonths) : undefined,
-          remark: String(req.body?.remark || ''),
-        },
-        'tenant',
-        t.id
-      );
-      res.status(201).json({ ok: true, order, serverTimeMs: Date.now() });
-    } catch (err) {
-      sendError(res, err);
-    }
-  });
-
-  router.get('/tenant/devices', requireTenantAuth, (req: Request, res: Response) => {
-    const t = (req as TenantReq).tenant!;
-    res.json({ ok: true, items: saasDb.listTenantDevices(t.id), serverTimeMs: Date.now() });
-  });
-
-  router.post('/tenant/devices/:deviceId/revoke', requireTenantAuth, (req: Request, res: Response) => {
-    const t = (req as TenantReq).tenant!;
-    saasDb.revokeTenantDevice(t.id, String(req.params.deviceId), 'tenant', t.id);
-    res.json({ ok: true, items: saasDb.listTenantDevices(t.id), serverTimeMs: Date.now() });
-  });
+  // 子后台严禁访问授权订阅、套餐、续费、订单、卡密、设备管理与平台配置接口（统一返回 403）
+  router.all('/tenant/subscription/status', forbidSubAdminPlatformAccess);
+  router.all('/subscription/status', forbidSubAdminPlatformAccess);
+  router.all('/tenant/subscription/usage', forbidSubAdminPlatformAccess);
+  router.all('/subscription/usage', forbidSubAdminPlatformAccess);
+  router.all('/tenant/plans', forbidSubAdminPlatformAccess);
+  router.all('/tenant/plans/:id', forbidSubAdminPlatformAccess);
+  router.all('/tenant/orders', forbidSubAdminPlatformAccess);
+  router.all('/tenant/orders/:id', forbidSubAdminPlatformAccess);
+  router.all('/tenant/card-keys', forbidSubAdminPlatformAccess);
+  router.all('/tenant/tenants', forbidSubAdminPlatformAccess);
+  router.all('/tenant/config', forbidSubAdminPlatformAccess);
+  router.all('/tenant/settings', forbidSubAdminPlatformAccess);
+  router.all('/tenant/devices', forbidSubAdminPlatformAccess);
+  router.all('/tenant/devices/:deviceId/revoke', forbidSubAdminPlatformAccess);
 
   const handleTaskAuth = (req: Request, res: Response) => {
     const t = (req as TenantReq).tenant!;

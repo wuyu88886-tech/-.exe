@@ -25,15 +25,15 @@ export default defineConfig(() => {
           'pwa-maskable-512x512.png',
         ],
         manifest: {
-          id: '/',
-          name: '迅捷采集器 - TikTok直播主播采集与公会查验工作台',
-          short_name: '迅捷采集器',
+          id: '/mobile',
+          name: '金狮TikTok采集系统 - 员工手机工作台',
+          short_name: '金狮采集',
           description:
-            '专业的TikTok直播广场主播实时采集、多维条件筛选、公会后台签约资格批量查验与高密度主播数据管理平台。',
+            '金狮集团 TikTok 直播主播采集、跟进分配与员工手机端协同工作台。',
           theme_color: '#0f172a',
-          background_color: '#f8fafc',
+          background_color: '#f7f8fa',
           display: 'standalone',
-          start_url: '/',
+          start_url: '/mobile',
           scope: '/',
           icons: [
             {

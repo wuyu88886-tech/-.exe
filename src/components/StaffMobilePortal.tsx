@@ -1,20 +1,27 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
-  User,
-  Menu,
   RefreshCw,
   LogOut,
   Copy,
   Check,
   MessageSquareText,
   X,
-  Smartphone,
   ChevronDown,
+  ClipboardList,
+  BarChart3,
+  Bell,
+  UserCircle2,
+  Camera,
+  ExternalLink,
+  WifiOff,
+  SlidersHorizontal,
+  AlertCircle,
 } from 'lucide-react';
 import type {
   AuthUser,
   DispatchStatusCode,
   PoolStreamerItem,
+  StaffOperationLogRecord,
   StaffPersonalSummary,
 } from '../dispatchTypes';
 import {
@@ -28,9 +35,7 @@ import {
   type SavedLoginProfile,
 } from '../authClient';
 
-interface StaffMobilePortalProps {
-  onBackToAdminConsole?: () => void;
-}
+type MobileTabId = 'tasks' | 'stats' | 'notices' | 'profile';
 
 const STAFF_EDITABLE_STATUSES: Array<{
   value: DispatchStatusCode;
@@ -50,84 +55,81 @@ export function isMobileBrowserClient(): boolean {
 function formatCompactTime(text: string): string {
   const s = (text || '').trim();
   if (!s) return '-';
-  // Convert "2026-11-28 18:49:12" or "2026-11-28 18:49" -> "11-28 18:49"
   const m = s.match(/(\d{2}-\d{2}\s+\d{2}:\d{2})/);
   if (m) return m[1];
   return s.slice(0, 16);
 }
 
-function getPaginationTokens(current: number, total: number): Array<number | '...'> {
-  if (total <= 7) {
-    return Array.from({ length: total }, (_, i) => i + 1);
+function formatOperationLabel(op: string): string {
+  switch (op) {
+    case 'contact_tiktok':
+      return '点击建联 TikTok';
+    case 'copy_script':
+      return '复制邀约话术';
+    case 'update_status':
+      return '更新邀约状态';
+    case 'login':
+      return '登录工作台';
+    default:
+      return op || '操作记录';
   }
-  const tokens: Array<number | '...'> = [1];
-  const start = Math.max(2, current - 2);
-  const end = Math.min(total - 1, current + 2);
-  if (start > 2) tokens.push('...');
-  for (let i = start; i <= end; i += 1) {
-    tokens.push(i);
-  }
-  if (end < total - 1) tokens.push('...');
-  tokens.push(total);
-  return tokens;
 }
 
-export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
-  onBackToAdminConsole,
-}) => {
+export const StaffMobilePortal: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<MobileTabId>('tasks');
   const [staffUser, setStaffUser] = useState<AuthUser | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
 
-  // Login Form (auto-populated & permanently saved on every login)
+  // Login form state
   const [savedLogins, setSavedLogins] = useState<SavedLoginProfile[]>(() => getSavedStaffLogins());
-  const [username, setUsername] = useState(() => {
-    const list = getSavedStaffLogins();
-    return list[0]?.username || '';
-  });
-  const [password, setPassword] = useState(() => {
-    const list = getSavedStaffLogins();
-    return list[0]?.password || '';
-  });
+  const [username, setUsername] = useState(() => getSavedStaffLogins()[0]?.username || '');
+  const [password, setPassword] = useState(() => getSavedStaffLogins()[0]?.password || '');
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
-  // Workspace Data & Facets
+  // Workspace data
   const [summary, setSummary] = useState<StaffPersonalSummary | null>(null);
   const [streamers, setStreamers] = useState<PoolStreamerItem[]>([]);
+  const [logs, setLogs] = useState<StaffOperationLogRecord[]>([]);
+  const [loadingLogs, setLoadingLogs] = useState(false);
   const [totalItems, setTotalItems] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(30);
+  const [pageSize, setPageSize] = useState(20);
   const [availableRegions, setAvailableRegions] = useState<string[]>([]);
   const [availableCountries, setAvailableCountries] = useState<string[]>([]);
 
-  // Draft Filter Controls (Committed when clicking 「查询」)
-  const [draftContacted, setDraftContacted] = useState<'uncontacted' | 'contacted' | 'all'>(
-    'uncontacted'
-  );
+  // Filter state
+  const [showFilters, setShowFilters] = useState(true);
+  const [draftContacted, setDraftContacted] = useState<'uncontacted' | 'contacted' | 'all'>('uncontacted');
   const [draftRegion, setDraftRegion] = useState<string>('all');
   const [draftCountry, setDraftCountry] = useState<string>('all');
-
-  // Active Applied Filters
-  const [appliedContacted, setAppliedContacted] = useState<'uncontacted' | 'contacted' | 'all'>(
-    'uncontacted'
-  );
+  const [draftSearch, setDraftSearch] = useState<string>('');
+  const [appliedContacted, setAppliedContacted] = useState<'uncontacted' | 'contacted' | 'all'>('uncontacted');
   const [appliedRegion, setAppliedRegion] = useState<string>('all');
   const [appliedCountry, setAppliedCountry] = useState<string>('all');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
 
   const [loadingList, setLoadingList] = useState(false);
+  const [networkError, setNetworkError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [copiedRowId, setCopiedRowId] = useState<number | null>(null);
 
-  // Top Header Popovers
-  const [showUserPopover, setShowUserPopover] = useState(false);
-  const [showMenuPopover, setShowMenuPopover] = useState(false);
-
-  // Bottom Sheet Status Editor
+  // Status bottom sheet
   const [editingItem, setEditingItem] = useState<PoolStreamerItem | null>(null);
   const [draftStatus, setDraftStatus] = useState<DispatchStatusCode>('inviting');
   const [draftRemark, setDraftRemark] = useState('');
   const [savingStatus, setSavingStatus] = useState(false);
+
+  // Profile editor
+  const [editNickname, setEditNickname] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -139,6 +141,17 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
     return () => clearTimeout(t);
   }, [toast]);
 
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
   const fetchStaffWorkspace = useCallback(
     async (opts?: {
       targetPage?: number;
@@ -146,6 +159,7 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
       contacted?: 'uncontacted' | 'contacted' | 'all';
       region?: string;
       country?: string;
+      search?: string;
     }) => {
       const token = getStaffToken();
       if (!token) {
@@ -159,28 +173,40 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
       const nextContacted = opts?.contacted ?? appliedContacted;
       const nextRegion = opts?.region ?? appliedRegion;
       const nextCountry = opts?.country ?? appliedCountry;
+      const nextSearch = opts?.search ?? appliedSearch;
 
       setLoadingList(true);
+      setNetworkError(null);
       try {
         const qs = new URLSearchParams({
           contacted: nextContacted,
           region: nextRegion,
           country: nextCountry,
+          search: nextSearch,
           page: String(nextPage),
           pageSize: String(nextPageSize),
         });
         const res = await apiFetch(`/api/staff/bootstrap?${qs.toString()}`);
-        if (res.status === 401 || res.status === 403) {
+        if (res.status === 401) {
           setStaffToken('');
           setStaffUser(null);
+          setLoginError('登录状态已过期，请重新登录');
+          return;
+        }
+        if (res.status === 403) {
+          setStaffToken('');
+          setStaffUser(null);
+          setLoginError('当前账号无员工端访问权限，请使用员工账号登录');
           return;
         }
         if (!res.ok) {
-          showToast('服务暂时繁忙，已保留登录状态，请稍后重试');
+          setNetworkError('服务暂时繁忙，已保留登录状态，请稍后重试');
           return;
         }
         const data = await res.json();
-        setStaffUser(data.user);
+        const nextUser = data.user as AuthUser;
+        setStaffUser(nextUser);
+        setEditNickname((prev) => prev || nextUser.displayName || nextUser.username);
         setSummary(data.summary);
         setStreamers(data.streamers || []);
         setTotalItems(Number(data.total || 0));
@@ -189,14 +215,30 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
         if (data.facets?.regions) setAvailableRegions(data.facets.regions);
         if (data.facets?.countries) setAvailableCountries(data.facets.countries);
       } catch {
-        showToast('网络连接不稳定，已保留登录状态，请稍后重试');
+        setNetworkError('网络连接不稳定，已保留登录状态，请检查网络后重试');
       } finally {
         setCheckingSession(false);
         setLoadingList(false);
       }
     },
-    [page, pageSize, appliedContacted, appliedRegion, appliedCountry, showToast]
+    [page, pageSize, appliedContacted, appliedRegion, appliedCountry, appliedSearch]
   );
+
+  const fetchOwnLogs = useCallback(async () => {
+    if (!getStaffToken()) return;
+    setLoadingLogs(true);
+    try {
+      const res = await apiFetch('/api/staff/logs?limit=60');
+      if (res.ok) {
+        const data = await res.json();
+        setLogs((data.items || []) as StaffOperationLogRecord[]);
+      }
+    } catch {
+      // keep existing logs
+    } finally {
+      setLoadingLogs(false);
+    }
+  }, []);
 
   useEffect(() => {
     void fetchStaffWorkspace({
@@ -205,30 +247,32 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
       contacted: appliedContacted,
       region: appliedRegion,
       country: appliedCountry,
+      search: appliedSearch,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, pageSize, appliedContacted, appliedRegion, appliedCountry]);
+  }, [page, pageSize, appliedContacted, appliedRegion, appliedCountry, appliedSearch]);
+
+  useEffect(() => {
+    if (staffUser && activeTab === 'stats') {
+      void fetchOwnLogs();
+    }
+  }, [staffUser, activeTab, fetchOwnLogs]);
 
   useEffect(() => {
     const onUnauthorized = () => {
       setStaffToken('');
       setStaffUser(null);
+      setLoginError('登录状态已失效，请重新登录');
     };
     window.addEventListener('xj-staff-unauthorized', onUnauthorized);
     return () => window.removeEventListener('xj-staff-unauthorized', onUnauthorized);
   }, []);
 
-  const handleSelectSavedLogin = (profile: SavedLoginProfile) => {
-    setUsername(profile.username);
-    setPassword(profile.password);
-    setLoginError(null);
-  };
-
   const handleStaffLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loginBusy) return;
     setLoginError(null);
     setLoginBusy(true);
-
     try {
       const cleanUser = username.trim();
       const res = await fetch('/api/auth/login', {
@@ -254,6 +298,7 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
       setSavedLogins(updated);
       setStaffToken(data.token);
       setStaffUser(loggedUser);
+      setEditNickname(loggedUser.displayName || loggedUser.username);
       setPage(1);
       await fetchStaffWorkspace({
         targetPage: 1,
@@ -261,6 +306,7 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
         contacted: appliedContacted,
         region: appliedRegion,
         country: appliedCountry,
+        search: appliedSearch,
       });
     } catch {
       setLoginError('无法连接服务器，请检查手机网络');
@@ -270,8 +316,6 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
   };
 
   const handleStaffLogout = async () => {
-    setShowUserPopover(false);
-    setShowMenuPopover(false);
     await fetch('/api/auth/logout', {
       method: 'POST',
       headers: { Authorization: `Bearer ${getStaffToken()}` },
@@ -280,15 +324,15 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
     setStaffUser(null);
     setStreamers([]);
     setSummary(null);
+    setLogs([]);
+    setActiveTab('tasks');
   };
 
-  // 点击顶部右上角蓝色【查询】按钮：提交筛选条件，过滤掉已建联主播
   const handleQuerySubmit = () => {
-    setShowUserPopover(false);
-    setShowMenuPopover(false);
     setAppliedContacted(draftContacted);
     setAppliedRegion(draftRegion);
     setAppliedCountry(draftCountry);
+    setAppliedSearch(draftSearch.trim());
     setPage(1);
     void fetchStaffWorkspace({
       targetPage: 1,
@@ -296,10 +340,10 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
       contacted: draftContacted,
       region: draftRegion,
       country: draftCountry,
+      search: draftSearch.trim(),
     });
   };
 
-  // 点击主播用户名：直达 TikTok 建联并在当前行立即标记为「已建联」（点击查询后按筛选过滤）
   const handleContactStreamer = async (item: PoolStreamerItem) => {
     const nowMs = Date.now();
     setStreamers((prev) =>
@@ -314,7 +358,6 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
           : s
       )
     );
-
     try {
       const token = getStaffToken();
       const res = await fetch(`/api/staff/streamers/${item.id}/contact`, {
@@ -340,10 +383,10 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
     try {
       await navigator.clipboard.writeText(item.streamerUid);
       setCopiedRowId(item.id);
-      setTimeout(() => setCopiedRowId((prev) => (prev === item.id ? null : prev)), 1600);
-      showToast(`已拷贝主播 ID: ${item.streamerUid}`);
+      setTimeout(() => setCopiedRowId((prev) => (prev === item.id ? null : prev)), 1500);
+      showToast(`已复制 ID: ${item.streamerUid}`);
     } catch {
-      showToast('拷贝失败，请长按用户名复制');
+      showToast('复制失败，请长按用户名复制');
     }
   };
 
@@ -354,14 +397,14 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
     const text = renderInviteScript(template, item);
     try {
       await navigator.clipboard.writeText(text);
-      showToast(`已复制邀约话术 (@${item.streamerUid})`);
+      showToast(`已复制话术 (@${item.streamerUid})`);
       apiFetch('/api/staff/log-action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           operationType: 'copy_script',
           streamerUid: item.streamerUid,
-          detail: '复制专属邀约话术',
+          detail: '手机端复制专属邀约话术',
         }),
       }).catch(() => {});
     } catch {
@@ -381,7 +424,7 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
 
   const handleSaveStatusUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingItem) return;
+    if (!editingItem || savingStatus) return;
     setSavingStatus(true);
     try {
       const res = await apiFetch(`/api/staff/streamers/${editingItem.id}/status`, {
@@ -395,9 +438,7 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
       const data = await res.json();
       if (!res.ok) {
         showToast(data.error || '更新失败');
-        if (res.status === 400) {
-          void fetchStaffWorkspace();
-        }
+        if (res.status === 400) void fetchStaffWorkspace();
         return;
       }
       setSummary(data.summary);
@@ -405,67 +446,128 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
         prev.map((s) => (s.id === editingItem.id ? (data.item as PoolStreamerItem) : s))
       );
       setEditingItem(null);
-      showToast(`已更新 ${editingItem.streamerUid} 状态为「${getDispatchStatusMeta(draftStatus).label}」`);
+      showToast(`已更新状态为「${getDispatchStatusMeta(draftStatus).label}」`);
+      if (activeTab === 'stats') void fetchOwnLogs();
+    } catch {
+      showToast('网络异常，请稍后重试');
     } finally {
       setSavingStatus(false);
     }
   };
 
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = editNickname.trim();
+    if (!clean || savingProfile) return;
+    setSavingProfile(true);
+    try {
+      const res = await apiFetch('/api/auth/me/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ displayName: clean }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || '保存昵称失败');
+        return;
+      }
+      setStaffUser(data.user as AuthUser);
+      showToast('昵称已更新');
+    } catch {
+      showToast('网络异常，保存失败');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleAvatarSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAvatarError(null);
+    if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type)) {
+      setAvatarError('仅支持 PNG、JPG、WEBP 或 GIF 图片');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setAvatarError('头像大小不能超过 2MB');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = String(reader.result || '');
+      setUploadingAvatar(true);
+      try {
+        const res = await apiFetch('/api/auth/me/avatar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename: file.name, dataUrl }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setAvatarError(data.error || '头像上传失败');
+          return;
+        }
+        setStaffUser(data.user as AuthUser);
+        showToast('头像已更新');
+      } catch {
+        setAvatarError('网络异常，头像上传失败');
+      } finally {
+        setUploadingAvatar(false);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // ==================== 0. 会话检测中 ====================
   if (checkingSession) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#f4f5f7] text-sm text-slate-600">
-        正在加载员工移动端工作台...
+      <div className="min-h-screen flex items-center justify-center bg-[#f7f8fa] text-xs text-slate-500">
+        正在加载员工工作台...
       </div>
     );
   }
 
-  // ==================== 1. 独立员工移动端登录页面 ====================
+  // ==================== 1. 手机端员工登录页（月牙白，无管理后台链接） ====================
   if (!staffUser) {
     return (
-      <div className="min-h-screen bg-[#090a0f] flex flex-col justify-between px-5 py-8 text-slate-100">
-        <div className="max-w-md w-full mx-auto pt-4 flex items-center gap-2.5">
-          <span className="text-2xl select-none">🦁</span>
-          <div className="flex flex-col">
-            <span className="text-sm font-extrabold tracking-wide text-transparent bg-clip-text bg-gradient-to-r from-[#f6e090] via-[#d4af37] to-[#c59b27]">
-              金狮集团 · 优选传媒
-            </span>
-            <span className="text-[10px] font-mono text-[#a89972]">
-              GOLDEN LION · 经纪人员工系统
-            </span>
+      <div className="min-h-screen bg-[#f7f8fa] flex flex-col justify-between px-4 py-8 pb-[max(2rem,env(safe-area-inset-bottom))] text-slate-900">
+        <div className="max-w-md w-full mx-auto pt-4 text-center space-y-1">
+          <div className="text-lg font-bold tracking-tight text-slate-900">
+            金狮TikTok采集系统
           </div>
+          <div className="text-xs text-slate-500">经纪人员工手机工作台</div>
         </div>
 
-        <div className="max-w-md w-full mx-auto bg-[#0e111a] rounded-2xl border border-[#d4af37]/35 p-6 space-y-5 shadow-2xl">
-          <div className="space-y-1.5">
-            <h1 className="text-xl font-extrabold tracking-tight text-white">
-              经纪人员工登录
-            </h1>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              支持所有手机浏览器及桌面模式访问，每次登录账号密码均自动保存，退出或刷新不清除数据。
-            </p>
+        <div className="max-w-md w-full mx-auto bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-xs">
+          <div className="space-y-1">
+            <h1 className="text-base font-bold text-slate-900">员工登录</h1>
+            <p className="text-xs text-slate-500">支持手机浏览器直接访问与添加到桌面</p>
           </div>
 
           {savedLogins.length > 0 && (
-            <div className="space-y-1.5 bg-[#121622] border border-[#2a2f42] rounded-xl p-3">
-              <div className="text-[11px] text-[#a89972]">
-                已保存员工账号（点击一键填充）:
-              </div>
-              <div className="flex flex-wrap gap-1.5">
+            <div className="space-y-1.5 bg-slate-50 border border-slate-200 rounded-xl p-3">
+              <div className="text-[11px] text-slate-500">已保存账号（轻触填充）</div>
+              <div className="flex flex-wrap gap-2">
                 {savedLogins.map((item) => {
                   const active = item.username.toLowerCase() === username.trim().toLowerCase();
                   return (
                     <button
                       key={item.username}
                       type="button"
-                      onClick={() => handleSelectSavedLogin(item)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-mono border cursor-pointer transition-colors ${
+                      onClick={() => {
+                        setUsername(item.username);
+                        setPassword(item.password);
+                        setLoginError(null);
+                      }}
+                      className={`min-h-[38px] px-3 rounded-lg text-xs font-mono border cursor-pointer ${
                         active
-                          ? 'bg-[#d4af37]/20 border-[#d4af37] text-[#f6e090] font-semibold'
-                          : 'bg-[#171c2b] border-slate-700 text-slate-300'
+                          ? 'bg-slate-900 border-slate-900 text-white font-semibold'
+                          : 'bg-white border-slate-200 text-slate-700'
                       }`}
                     >
                       {item.displayName && item.displayName !== item.username
-                        ? `${item.displayName} (${item.username})`
+                        ? `${item.displayName}`
                         : item.username}
                     </button>
                   );
@@ -475,15 +577,16 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
           )}
 
           {loginError && (
-            <div className="p-3.5 rounded-xl bg-rose-950/40 border border-rose-800 text-xs font-medium text-rose-300">
-              {loginError}
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{loginError}</span>
             </div>
           )}
 
-          <form onSubmit={handleStaffLogin} className="space-y-4">
-            <div className="space-y-1.5">
-              <label htmlFor="staff-user" className="block text-xs font-semibold text-[#d4af37]">
-                员工登录账号
+          <form onSubmit={handleStaffLogin} className="space-y-3.5">
+            <div className="space-y-1">
+              <label htmlFor="staff-user" className="block text-xs font-medium text-slate-700">
+                员工账号
               </label>
               <input
                 id="staff-user"
@@ -491,13 +594,13 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
                 autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="请输入您的员工账号"
-                className="w-full h-12 px-4 rounded-xl text-sm font-mono bg-[#141824] border border-[#333b50] text-[#f6e090] focus:outline-none focus:border-[#d4af37]"
+                placeholder="输入员工账号"
+                className="w-full min-h-[46px] px-3.5 rounded-xl text-sm font-mono bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 outline-none"
               />
             </div>
 
-            <div className="space-y-1.5">
-              <label htmlFor="staff-pwd" className="block text-xs font-semibold text-[#d4af37]">
+            <div className="space-y-1">
+              <label htmlFor="staff-pwd" className="block text-xs font-medium text-slate-700">
                 登录密码
               </label>
               <input
@@ -506,444 +609,554 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="请输入登录密码"
-                className="w-full h-12 px-4 rounded-xl text-sm font-mono bg-[#141824] border border-[#333b50] text-[#f6e090] focus:outline-none focus:border-[#d4af37]"
+                placeholder="输入登录密码"
+                className="w-full min-h-[46px] px-3.5 rounded-xl text-sm font-mono bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 outline-none"
               />
-            </div>
-
-            <div className="text-[11px] text-emerald-300/90">
-              ✓ 每次登录账号、密码及会话均自动保存
             </div>
 
             <button
               type="submit"
               disabled={loginBusy}
-              className="w-full h-12 rounded-xl bg-gradient-to-r from-[#b8860b] via-[#d4af37] to-[#f3e5ab] hover:brightness-110 active:scale-[0.99] disabled:opacity-50 text-slate-950 text-sm font-bold transition-all cursor-pointer shadow-lg"
+              className="w-full min-h-[48px] rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.99] disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
             >
-              {loginBusy ? '登录中...' : '进入邀约工作台'}
+              {loginBusy ? '登录中...' : '登录工作台'}
             </button>
           </form>
         </div>
 
-        <div className="max-w-md w-full mx-auto text-center space-y-2 pb-2">
-          <p className="text-xs text-[#a89972]">
-            如忘记密码或账号无法登录，请联系优选传媒总管理员重置
-          </p>
-          {onBackToAdminConsole && (
-            <button
-              type="button"
-              onClick={onBackToAdminConsole}
-              className="text-xs font-semibold text-[#f6e090] hover:underline cursor-pointer"
-            >
-              返回总管理后台
-            </button>
-          )}
-        </div>
+        <p className="max-w-md w-full mx-auto text-center text-[11px] text-slate-400">
+          忘记密码或需开通账号，请联系您的主管管理员
+        </p>
       </div>
     );
   }
 
-  // ==================== 2. 员工移动端简洁表格工作台 ====================
-  const startEntry = totalItems === 0 ? 0 : (page - 1) * pageSize + 1;
-  const endEntry = Math.min(totalItems, page * pageSize);
-  const paginationTokens = getPaginationTokens(page, totalPages);
+  // ==================== 2. 手机端主工作台（卡片列表 + 底部单手导航） ====================
+  const shownName = staffUser.displayName || staffUser.username;
+  const avatarInitial = shownName.slice(0, 1).toUpperCase();
+  const pendingCount = summary?.pendingFollowCount ?? 0;
 
   return (
-    <div className="min-h-screen bg-[#f5f6f8] text-slate-900 pb-8">
-      {/* Dark Compact Top Bar (User & Menu icons) */}
-      <header className="sticky top-0 z-30 h-12 bg-[#222429] px-3.5 flex items-center justify-between text-slate-300 shadow-sm">
-        <div className="flex items-center gap-4">
-          <div className="relative">
-            <button
-              type="button"
-              aria-label="员工信息"
-              onClick={() => {
-                setShowUserPopover((v) => !v);
-                setShowMenuPopover(false);
-              }}
-              className="w-9 h-9 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer"
-            >
-              <User className="w-6 h-6 stroke-[1.5]" />
-            </button>
-
-            {showUserPopover && (
-              <div className="absolute left-0 top-11 w-64 bg-white border border-slate-200 rounded-lg shadow-xl p-3.5 text-xs text-slate-700 space-y-2.5 z-40">
-                <div className="pb-2 border-b border-slate-100">
-                  <div className="font-bold text-slate-900">{staffUser.displayName}</div>
-                  <div className="font-mono text-[11px] text-slate-500">
-                    账号: {staffUser.username}
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
-                  <div>
-                    <span className="text-slate-500">名下总数:</span>{' '}
-                    <strong className="text-slate-900">{summary?.assignedTotal ?? 0}</strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">待建联:</span>{' '}
-                    <strong className="text-rose-600">{summary?.pendingFollowCount ?? 0}</strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">进行中:</span>{' '}
-                    <strong className="text-amber-600">{summary?.invitingCount ?? 0}</strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">成功数:</span>{' '}
-                    <strong className="text-emerald-600">{summary?.inviteSuccessCount ?? 0}</strong>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleStaffLogout}
-                  className="w-full h-8 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>退出登录</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="relative">
-            <button
-              type="button"
-              aria-label="菜单"
-              onClick={() => {
-                setShowMenuPopover((v) => !v);
-                setShowUserPopover(false);
-              }}
-              className="w-9 h-9 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer"
-            >
-              <Menu className="w-6 h-6 stroke-[1.6]" />
-            </button>
-
-            {showMenuPopover && (
-              <div className="absolute left-0 top-11 w-44 bg-white border border-slate-200 rounded-lg shadow-xl py-1.5 text-xs text-slate-800 z-40">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMenuPopover(false);
-                    void fetchStaffWorkspace();
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingList ? 'animate-spin' : ''}`} />
-                  <span>刷新列表</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleStaffLogout}
-                  className="w-full px-3.5 py-2 text-left hover:bg-rose-50 text-rose-600 flex items-center gap-2 cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>退出登录</span>
-                </button>
-              </div>
-            )}
+    <div className="min-h-screen bg-[#f7f8fa] text-slate-900 flex flex-col pb-[calc(4.75rem+env(safe-area-inset-bottom))]">
+      {/* 精简顶部栏 */}
+      <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-3.5 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {staffUser.avatarUrl ? (
+            <img
+              src={staffUser.avatarUrl}
+              alt={shownName}
+              className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0"
+            />
+          ) : (
+            <div className="w-8 h-8 rounded-full bg-slate-900 text-white text-xs font-semibold flex items-center justify-center shrink-0">
+              {avatarInitial}
+            </div>
+          )}
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-slate-900 truncate">{shownName}</div>
+            <div className="text-[11px] text-slate-400 truncate">
+              {activeTab === 'tasks'
+                ? `待建联 ${pendingCount} · 当前 ${totalItems} 条`
+                : activeTab === 'stats'
+                ? '进度与操作记录'
+                : activeTab === 'notices'
+                ? '消息提醒'
+                : '个人资料设置'}
+            </div>
           </div>
         </div>
 
-        <div className="text-xs font-medium text-slate-300 truncate max-w-[180px]">
-          {staffUser.displayName} · 主播名单
+        <div className="flex items-center gap-1.5 shrink-0">
+          {activeTab === 'tasks' && (
+            <button
+              type="button"
+              aria-label="筛选条件"
+              onClick={() => setShowFilters((v) => !v)}
+              className={`min-h-[40px] min-w-[40px] rounded-lg border flex items-center justify-center cursor-pointer ${
+                showFilters
+                  ? 'bg-slate-900 border-slate-900 text-white'
+                  : 'bg-white border-slate-200 text-slate-600'
+              }`}
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="刷新"
+            onClick={() => {
+              void fetchStaffWorkspace();
+              if (activeTab === 'stats') void fetchOwnLogs();
+            }}
+            className="min-h-[40px] min-w-[40px] rounded-lg border border-slate-200 bg-white text-slate-600 flex items-center justify-center cursor-pointer"
+          >
+            <RefreshCw className={`w-4 h-4 ${loadingList || loadingLogs ? 'animate-spin' : ''}`} />
+          </button>
         </div>
       </header>
 
-      {/* Filter Bar (已建联 / 区域 / 国家 / 右上角【查询】按钮) */}
-      <section className="bg-white border-b border-slate-200 px-3 py-2.5 shadow-2xs">
-        <div className="grid grid-cols-12 gap-2 items-end">
-          <div className="col-span-3 space-y-1">
-            <label
-              htmlFor="staff-filter-contacted"
-              className="block text-[11px] font-medium text-slate-600"
-            >
-              已建联
-            </label>
-            <div className="relative">
-              <select
-                id="staff-filter-contacted"
-                value={draftContacted}
-                onChange={(e) =>
-                  setDraftContacted(e.target.value as 'uncontacted' | 'contacted' | 'all')
-                }
-                className="w-full h-9 pl-2.5 pr-6 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 appearance-none focus:outline-none focus:border-blue-600"
-              >
-                <option value="uncontacted">否</option>
-                <option value="contacted">是</option>
-                <option value="all">全</option>
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-500 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
-            </div>
-          </div>
-
-          <div className="col-span-3 space-y-1">
-            <label
-              htmlFor="staff-filter-region"
-              className="block text-[11px] font-medium text-slate-600"
-            >
-              区域
-            </label>
-            <div className="relative">
-              <select
-                id="staff-filter-region"
-                value={draftRegion}
-                onChange={(e) => setDraftRegion(e.target.value)}
-                className="w-full h-9 pl-2.5 pr-6 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 appearance-none focus:outline-none focus:border-blue-600"
-              >
-                <option value="all">全</option>
-                {availableRegions.map((reg) => (
-                  <option key={reg} value={reg}>
-                    {reg}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-500 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
-            </div>
-          </div>
-
-          <div className="col-span-3 space-y-1">
-            <label
-              htmlFor="staff-filter-country"
-              className="block text-[11px] font-medium text-slate-600"
-            >
-              国家
-            </label>
-            <div className="relative">
-              <select
-                id="staff-filter-country"
-                value={draftCountry}
-                onChange={(e) => setDraftCountry(e.target.value)}
-                className="w-full h-9 pl-2.5 pr-6 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 appearance-none focus:outline-none focus:border-blue-600"
-              >
-                <option value="all">全</option>
-                {availableCountries.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-500 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
-            </div>
-          </div>
-
-          <div className="col-span-3 flex justify-end">
-            <button
-              type="button"
-              onClick={handleQuerySubmit}
-              className="w-full h-9 rounded-lg bg-[#2563eb] hover:bg-blue-700 active:scale-[0.98] text-white text-xs font-semibold flex items-center justify-center transition-all cursor-pointer shadow-xs whitespace-nowrap"
-            >
-              {loadingList ? '查询中...' : '查询'}
-            </button>
-          </div>
+      {/* 断网/服务异常提示 */}
+      {!isOnline && (
+        <div className="mx-3 mt-2.5 px-3 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
+          <WifiOff className="w-4 h-4 shrink-0" />
+          <span>当前手机处于离线状态，请检查移动网络或 Wi-Fi</span>
         </div>
-      </section>
+      )}
+      {networkError && (
+        <div className="mx-3 mt-2.5 px-3 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between gap-2">
+          <span>{networkError}</span>
+          <button
+            type="button"
+            onClick={() => void fetchStaffWorkspace()}
+            className="px-2.5 py-1 bg-rose-600 text-white rounded-lg text-[11px] shrink-0 cursor-pointer"
+          >
+            重试
+          </button>
+        </div>
+      )}
 
-      {/* Main White Card with Page Size, Pagination, and Table */}
-      <main className="mt-2 mx-1.5 bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
-        {/* Page Size + Count Summary */}
-        <div className="px-3 pt-3 pb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-          <div className="flex items-center gap-1.5">
-            <span>显示</span>
-            <div className="relative">
-              <select
-                aria-label="每页显示条数"
-                value={pageSize}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
-                  setPage(1);
+      {/* ==================== TAB 1: 主播任务（竖屏卡片列表） ==================== */}
+      {activeTab === 'tasks' && (
+        <main className="max-w-3xl w-full mx-auto px-3 pt-3 space-y-3 flex-1">
+          {showFilters && (
+            <section className="bg-white border border-slate-200 rounded-2xl p-3 space-y-2.5">
+              <input
+                type="search"
+                value={draftSearch}
+                onChange={(e) => setDraftSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleQuerySubmit();
                 }}
-                className="h-8 pl-2.5 pr-7 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900 appearance-none focus:outline-none"
-              >
-                <option value={10}>10</option>
-                <option value={30}>30</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-500 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
-            </div>
-            <span>条数据</span>
-          </div>
-
-          <div className="text-[11px] text-slate-500 tabular-nums">
-            显示 {totalItems} 个条目中的 {startEntry} 到 {endEntry} 个.
-          </div>
-        </div>
-
-        {/* Pagination Strip */}
-        <div className="px-2 pb-2.5 flex flex-wrap items-center justify-center gap-1 text-xs border-b border-slate-100">
-          <button
-            type="button"
-            disabled={page <= 1}
-            onClick={() => setPage(1)}
-            className="px-2 py-1 text-slate-600 disabled:text-slate-300 cursor-pointer disabled:cursor-default whitespace-nowrap"
-          >
-            首页
-          </button>
-          <button
-            type="button"
-            disabled={page <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="px-2 py-1 text-slate-600 disabled:text-slate-300 cursor-pointer disabled:cursor-default whitespace-nowrap"
-          >
-            上一页
-          </button>
-
-          {paginationTokens.map((tok, idx) =>
-            tok === '...' ? (
-              <span key={`dots-${idx}`} className="px-1.5 text-slate-400">
-                ...
-              </span>
-            ) : (
+                placeholder="搜索主播 ID 或昵称"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:border-slate-900 outline-none"
+              />
+              <div className="grid grid-cols-3 gap-2">
+                <div className="relative">
+                  <select
+                    aria-label="已建联"
+                    value={draftContacted}
+                    onChange={(e) =>
+                      setDraftContacted(e.target.value as 'uncontacted' | 'contacted' | 'all')
+                    }
+                    className="w-full min-h-[44px] pl-2.5 pr-6 rounded-xl border border-slate-200 bg-slate-50 text-xs font-medium appearance-none outline-none"
+                  >
+                    <option value="uncontacted">未建联</option>
+                    <option value="contacted">已建联</option>
+                    <option value="all">全部状态</option>
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
+                </div>
+                <div className="relative">
+                  <select
+                    aria-label="区域"
+                    value={draftRegion}
+                    onChange={(e) => setDraftRegion(e.target.value)}
+                    className="w-full min-h-[44px] pl-2.5 pr-6 rounded-xl border border-slate-200 bg-slate-50 text-xs font-medium appearance-none outline-none"
+                  >
+                    <option value="all">全部区域</option>
+                    {availableRegions.map((reg) => (
+                      <option key={reg} value={reg}>
+                        {reg}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
+                </div>
+                <div className="relative">
+                  <select
+                    aria-label="国家"
+                    value={draftCountry}
+                    onChange={(e) => setDraftCountry(e.target.value)}
+                    className="w-full min-h-[44px] pl-2.5 pr-6 rounded-xl border border-slate-200 bg-slate-50 text-xs font-medium appearance-none outline-none"
+                  >
+                    <option value="all">全部国家</option>
+                    {availableCountries.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
+                </div>
+              </div>
               <button
-                key={tok}
                 type="button"
-                onClick={() => setPage(tok)}
-                className={`min-w-[28px] h-7 px-2 rounded-md text-xs font-medium tabular-nums cursor-pointer transition-colors ${
-                  page === tok
-                    ? 'bg-[#e11d74] text-white font-semibold shadow-2xs'
-                    : 'text-slate-700 hover:bg-slate-100'
-                }`}
+                onClick={handleQuerySubmit}
+                disabled={loadingList}
+                className="w-full min-h-[44px] rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
               >
-                {tok}
+                {loadingList ? '查询中...' : '筛选查询'}
               </button>
-            )
+            </section>
           )}
 
-          <button
-            type="button"
-            disabled={page >= totalPages}
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            className="px-2 py-1 text-slate-600 disabled:text-slate-300 cursor-pointer disabled:cursor-default whitespace-nowrap"
-          >
-            下一页
-          </button>
-          <button
-            type="button"
-            disabled={page >= totalPages}
-            onClick={() => setPage(totalPages)}
-            className="px-2 py-1 text-slate-600 disabled:text-slate-300 cursor-pointer disabled:cursor-default whitespace-nowrap"
-          >
-            尾页
-          </button>
-        </div>
+          {/* 卡片列表 */}
+          {loadingList && streamers.length === 0 ? (
+            <div className="py-12 text-center text-xs text-slate-400">正在加载名下主播名单...</div>
+          ) : streamers.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-2xl py-12 px-5 text-center space-y-1.5">
+              <div className="text-sm font-semibold text-slate-700">当前筛选下暂无主播</div>
+              <div className="text-xs text-slate-400">可切换「已建联 / 区域 / 国家」后重新点击筛选查询</div>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {streamers.map((item, idx) => {
+                const rowNum = (page - 1) * pageSize + idx + 1;
+                const isContacted = Boolean(item.isContacted);
+                const isAdvanced = item.inviteQualification === 'advanced_invitable';
+                const statusMeta = getDispatchStatusMeta(item.dispatchStatus);
+                const tiktokUrl = `https://www.tiktok.com/@${encodeURIComponent(item.streamerUid)}`;
+                const uploadTime = formatCompactTime(item.enteredPoolAtText || item.assignedAtText);
+                const todayDiamonds = Number(item.todayDiamonds ?? item.coins ?? 0);
+                const todayEarnings = Number(item.todayEarnings || 0);
+                const isCopied = copiedRowId === item.id;
 
-        {/* High-Density Mobile Table (# / ID / 建联 / 金币 / 区域 / 国家 / 查验 / 上传时间 / 操作) */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-[11px] sm:text-xs border-collapse">
-            <thead>
-              <tr className="bg-white border-b border-slate-200 text-slate-500 text-left">
-                <th className="py-2 pl-2 pr-1 font-medium whitespace-nowrap">#</th>
-                <th className="py-2 px-1 font-medium whitespace-nowrap">ID</th>
-                <th className="py-2 px-1 font-medium whitespace-nowrap text-center">建联</th>
-                <th className="py-2 px-1 font-medium whitespace-nowrap text-right">今日钻石</th>
-                <th className="py-2 px-1 font-medium whitespace-nowrap text-center">区域</th>
-                <th className="py-2 px-1 font-medium whitespace-nowrap text-center">国家</th>
-                <th className="py-2 px-1 font-medium whitespace-nowrap text-center">查验</th>
-                <th className="py-2 px-1 font-medium whitespace-nowrap">上传时间</th>
-                <th className="py-2 pl-1 pr-2 font-medium whitespace-nowrap text-center">操作</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200/80">
-              {loadingList && streamers.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="py-10 text-center text-slate-400">
-                    正在加载名下主播名单...
-                  </td>
-                </tr>
-              ) : streamers.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="py-10 px-4 text-center text-slate-500 space-y-1">
-                    <div className="font-medium text-slate-700">当前筛选条件下暂无主播记录</div>
-                    <div className="text-[11px] text-slate-400">
-                      可切换「已建联 / 区域 / 国家」筛选后点击右上角「查询」
+                return (
+                  <article
+                    key={item.id}
+                    className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-3 shadow-2xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[11px] font-mono text-slate-400">#{rowNum}</span>
+                          <a
+                            href={tiktokUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => void handleContactStreamer(item)}
+                            className="text-sm font-bold text-blue-600 hover:underline inline-flex items-center gap-1 break-all"
+                          >
+                            <span>@{item.streamerUid}</span>
+                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                          </a>
+                        </div>
+                        <div className="text-xs text-slate-500 truncate">
+                          {item.nickname && item.nickname !== item.streamerUid
+                            ? `${item.nickname} · `
+                            : ''}
+                          {item.country || item.region || '未知地区'} · {uploadTime}
+                        </div>
+                      </div>
+
+                      <span
+                        className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold ${
+                          isContacted
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-rose-50 text-rose-700 border border-rose-200'
+                        }`}
+                      >
+                        {isContacted ? '已建联' : '待建联'}
+                      </span>
                     </div>
-                  </td>
-                </tr>
+
+                    <div className="grid grid-cols-3 gap-2 bg-slate-50 rounded-xl px-3 py-2 text-center">
+                      <div>
+                        <div className="text-[10px] text-slate-400">今日钻石</div>
+                        <div className="text-xs font-mono font-bold text-slate-900">
+                          {todayDiamonds.toLocaleString()}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-400">类型 / 状态</div>
+                        <div className="text-xs font-semibold text-slate-800 truncate">
+                          {isAdvanced ? '进阶' : '普通'} · {statusMeta.label}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-400">今日收益</div>
+                        <div className="text-xs font-mono font-bold text-emerald-700">
+                          {todayEarnings > 0 ? `$${todayEarnings.toLocaleString()}` : '-'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {item.staffRemark && (
+                      <div className="text-xs text-slate-600 bg-amber-50/70 border border-amber-100 rounded-lg px-2.5 py-1.5">
+                        备注：{item.staffRemark}
+                      </div>
+                    )}
+
+                    {/* ≥44px 单手大按钮操作区 */}
+                    <div className="grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyStreamerId(item)}
+                        className={`min-h-[44px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer border ${
+                          isCopied
+                            ? 'bg-emerald-600 border-emerald-600 text-white'
+                            : 'bg-white border-slate-200 text-slate-800 active:bg-slate-100'
+                        }`}
+                      >
+                        {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{isCopied ? '已复制' : '复制ID'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyInviteScript(item)}
+                        className="min-h-[44px] rounded-xl border border-slate-200 bg-white text-slate-800 active:bg-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <MessageSquareText className="w-3.5 h-3.5" />
+                        <span>复制话术</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openStatusSheet(item)}
+                        className="min-h-[44px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center justify-center cursor-pointer"
+                      >
+                        更新状态
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          {/* 手机端大按钮分页 */}
+          {totalItems > 0 && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-3 space-y-2.5">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span>
+                  第 {page} / {totalPages} 页 · 共 {totalItems} 条
+                </span>
+                <select
+                  aria-label="每页条数"
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setPage(1);
+                  }}
+                  className="h-9 px-2 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-800"
+                >
+                  <option value={10}>10条/页</option>
+                  <option value={20}>20条/页</option>
+                  <option value={50}>50条/页</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="min-h-[44px] rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-800 disabled:opacity-40 cursor-pointer"
+                >
+                  上一页
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="min-h-[44px] rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-800 disabled:opacity-40 cursor-pointer"
+                >
+                  下一页
+                </button>
+              </div>
+            </div>
+          )}
+        </main>
+      )}
+
+      {/* ==================== TAB 2: 进度统计与个人操作记录 ==================== */}
+      {activeTab === 'stats' && (
+        <main className="max-w-3xl w-full mx-auto px-3 pt-3 space-y-3 flex-1">
+          <section className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            {[
+              { label: '名下总数', value: summary?.assignedTotal ?? 0, tone: 'text-slate-900' },
+              { label: '待建联', value: summary?.pendingFollowCount ?? 0, tone: 'text-rose-600' },
+              { label: '邀约中', value: summary?.invitingCount ?? 0, tone: 'text-amber-600' },
+              { label: '邀约成功', value: summary?.inviteSuccessCount ?? 0, tone: 'text-emerald-600' },
+              { label: '邀约失败', value: summary?.inviteFailedCount ?? 0, tone: 'text-slate-500' },
+              {
+                label: '成功率',
+                value: `${Number(summary?.successRate || 0).toFixed(1)}%`,
+                tone: 'text-blue-600',
+              },
+            ].map((card) => (
+              <div
+                key={card.label}
+                className="bg-white border border-slate-200 rounded-2xl p-3.5 text-center space-y-1"
+              >
+                <div className="text-xs text-slate-500">{card.label}</div>
+                <div className={`text-xl font-bold font-mono tabular-nums ${card.tone}`}>
+                  {card.value}
+                </div>
+              </div>
+            ))}
+          </section>
+
+          <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-900">我的最近操作记录</h2>
+              <button
+                type="button"
+                onClick={() => void fetchOwnLogs()}
+                className="text-xs text-blue-600 font-medium cursor-pointer"
+              >
+                刷新
+              </button>
+            </div>
+
+            {loadingLogs && logs.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-400">正在加载操作记录...</div>
+            ) : logs.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-400">暂无个人操作记录</div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {logs.map((log) => (
+                  <div key={log.id} className="py-2.5 space-y-0.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-800">
+                        {formatOperationLabel(log.operationType)}
+                        {log.streamerUid ? ` · @${log.streamerUid}` : ''}
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-400 shrink-0">
+                        {formatCompactTime(log.createdTimeText)}
+                      </span>
+                    </div>
+                    {log.detail && <div className="text-slate-500">{log.detail}</div>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </main>
+      )}
+
+      {/* ==================== TAB 3: 消息提醒 ==================== */}
+      {activeTab === 'notices' && (
+        <main className="max-w-3xl w-full mx-auto px-3 pt-3 space-y-2.5 flex-1">
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-1">
+            <div className="text-sm font-semibold text-slate-900">待建联任务提醒</div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {pendingCount > 0
+                ? `您当前名下还有 ${pendingCount} 位主播等待首次建联，建议点击用户名直达 TikTok 联系后及时更新跟进状态。`
+                : '当前名下暂无待建联主播，点击右上角刷新可同步最新分配名单。'}
+            </p>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-1">
+            <div className="text-sm font-semibold text-slate-900">网络与会话状态</div>
+            <p className="text-xs text-slate-600">
+              {isOnline
+                ? '网络连接正常，操作记录与跟进状态将实时同步至服务器。'
+                : '当前网络已断开，恢复连接后请刷新页面重试。'}
+            </p>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-1">
+            <div className="text-sm font-semibold text-slate-900">添加到手机桌面</div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              在浏览器菜单中选择「添加到主屏幕」，下次可直接从桌面图标全屏打开员工工作台。
+            </p>
+          </div>
+        </main>
+      )}
+
+      {/* ==================== TAB 4: 我的（昵称 + 头像 + 退出） ==================== */}
+      {activeTab === 'profile' && (
+        <main className="max-w-3xl w-full mx-auto px-3 pt-3 space-y-3 flex-1">
+          <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-4">
+            <div className="flex items-center gap-3.5">
+              {staffUser.avatarUrl ? (
+                <img
+                  src={staffUser.avatarUrl}
+                  alt={shownName}
+                  className="w-16 h-16 rounded-full object-cover border border-slate-200"
+                />
               ) : (
-                streamers.map((item, idx) => {
-                  const rowNum = (page - 1) * pageSize + idx + 1;
-                  const isContacted = Boolean(item.isContacted);
-                  const isAdvanced = item.inviteQualification === 'advanced_invitable';
-                  const tiktokUrl = `https://www.tiktok.com/@${encodeURIComponent(item.streamerUid)}`;
-                  const regionText = item.region || '-';
-                  const countryText =
-                    item.country || (item.region ? item.region.replace(/\+$/, '') : '-');
-                  const uploadTime = formatCompactTime(
-                    item.enteredPoolAtText || item.assignedAtText
-                  );
-                  const isCopied = copiedRowId === item.id;
-
-                  return (
-                    <tr
-                      key={item.id}
-                      className={idx % 2 === 0 ? 'bg-slate-50/80' : 'bg-white'}
-                    >
-                      <td className="py-2.5 pl-2 pr-1 text-slate-500 tabular-nums whitespace-nowrap">
-                        {rowNum}
-                      </td>
-                      <td className="py-2.5 px-1 max-w-[110px] truncate">
-                        <a
-                          href={tiktokUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={() => void handleContactStreamer(item)}
-                          className="text-blue-600 hover:text-blue-800 underline underline-offset-2 font-medium"
-                        >
-                          {item.streamerUid}
-                        </a>
-                      </td>
-                      <td className="py-2.5 px-1 text-center whitespace-nowrap">
-                        {isContacted ? (
-                          <span className="text-emerald-600 font-semibold">已建联</span>
-                        ) : (
-                          <span className="text-rose-600 font-semibold">否</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-1 text-right font-mono tabular-nums text-slate-800 whitespace-nowrap">
-                        {Number(item.todayDiamonds ?? item.coins ?? 0).toLocaleString()}
-                      </td>
-                      <td className="py-2.5 px-1 text-center text-slate-700 whitespace-nowrap">
-                        {regionText}
-                      </td>
-                      <td className="py-2.5 px-1 text-center text-slate-700 whitespace-nowrap">
-                        {countryText}
-                      </td>
-                      <td className="py-2.5 px-1 text-center whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => openStatusSheet(item)}
-                          className={`font-medium underline-offset-2 hover:underline cursor-pointer ${
-                            isAdvanced ? 'text-indigo-700 font-semibold' : 'text-slate-700'
-                          }`}
-                        >
-                          {isAdvanced ? '进阶' : '普通'}
-                        </button>
-                      </td>
-                      <td className="py-2.5 px-1 font-mono tabular-nums text-slate-600 whitespace-nowrap">
-                        {uploadTime}
-                      </td>
-                      <td className="py-2.5 pl-1 pr-2 text-center whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyStreamerId(item)}
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold text-white transition-colors cursor-pointer ${
-                            isCopied
-                              ? 'bg-emerald-600'
-                              : 'bg-[#2563eb] hover:bg-blue-700 active:scale-[0.98]'
-                          }`}
-                        >
-                          {isCopied ? '已拷贝' : '拷贝'}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
+                <div className="w-16 h-16 rounded-full bg-slate-900 text-white text-xl font-bold flex items-center justify-center">
+                  {avatarInitial}
+                </div>
               )}
-            </tbody>
-          </table>
-        </div>
-      </main>
+              <div className="space-y-1.5">
+                <div className="text-sm font-bold text-slate-900">{shownName}</div>
+                <div className="text-xs font-mono text-slate-400">@{staffUser.username}</div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  onChange={handleAvatarSelected}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingAvatar}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>{uploadingAvatar ? '上传中...' : '更换头像'}</span>
+                </button>
+              </div>
+            </div>
+            {avatarError && <div className="text-xs text-rose-600">{avatarError}</div>}
 
-      {/* Bottom Sheet Drawer for Updating Invitation Status & Copying Script */}
+            <form onSubmit={handleSaveProfile} className="space-y-3 pt-3 border-t border-slate-100">
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-slate-700">我的昵称</span>
+                <input
+                  required
+                  maxLength={32}
+                  value={editNickname}
+                  onChange={(e) => setEditNickname(e.target.value)}
+                  className="w-full min-h-[46px] px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:border-slate-900 outline-none"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={savingProfile}
+                className="w-full min-h-[46px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {savingProfile ? '保存中...' : '保存昵称'}
+              </button>
+            </form>
+          </section>
+
+          <button
+            type="button"
+            onClick={handleStaffLogout}
+            className="w-full min-h-[48px] rounded-2xl border border-rose-200 bg-white text-rose-600 text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>退出登录</span>
+          </button>
+        </main>
+      )}
+
+      {/* 底部单手拇指导航栏（安全区适配） */}
+      <nav
+        aria-label="员工移动端导航"
+        className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-xs border-t border-slate-200 pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="max-w-3xl mx-auto grid grid-cols-4 h-16">
+          {[
+            { id: 'tasks', label: '主播任务', icon: ClipboardList },
+            { id: 'stats', label: '进度记录', icon: BarChart3 },
+            { id: 'notices', label: '消息提醒', icon: Bell },
+            { id: 'profile', label: '我的', icon: UserCircle2 },
+          ].map((navItem) => {
+            const Icon = navItem.icon;
+            const active = activeTab === navItem.id;
+            return (
+              <button
+                key={navItem.id}
+                type="button"
+                onClick={() => setActiveTab(navItem.id as MobileTabId)}
+                className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium cursor-pointer relative ${
+                  active ? 'text-slate-900 font-semibold' : 'text-slate-400'
+                }`}
+              >
+                <Icon className={`w-5 h-5 ${active ? 'stroke-[2.2]' : 'stroke-[1.7]'}`} />
+                <span>{navItem.label}</span>
+                {navItem.id === 'notices' && pendingCount > 0 && (
+                  <span className="absolute top-2 right-[28%] w-2 h-2 rounded-full bg-rose-500" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* 底部抽屉：更新跟进状态与复制话术 */}
       {editingItem && (
         <div
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center"
@@ -952,25 +1165,24 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
           <form
             onSubmit={handleSaveStatusUpdate}
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl p-5 pb-7 sm:pb-5 space-y-4 shadow-2xl"
+            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4 shadow-2xl"
           >
             <div className="w-10 h-1.5 bg-slate-300 rounded-full mx-auto sm:hidden" />
 
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  跟进状态 · {editingItem.streamerUid}
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900 truncate">
+                  更新状态 · @{editingItem.streamerUid}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  查验类型：{editingItem.inviteQualification === 'advanced_invitable' ? '进阶' : '普通'} · 今日钻石 {Number(editingItem.todayDiamonds ?? editingItem.coins ?? 0).toLocaleString()}
-                  {Number(editingItem.todayEarnings || 0) > 0 ? ` · 今日收益 $${Number(editingItem.todayEarnings).toLocaleString()}` : ''}
+                  今日钻石 {Number(editingItem.todayDiamonds ?? editingItem.coins ?? 0).toLocaleString()}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setEditingItem(null)}
                 aria-label="关闭弹窗"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-400 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -984,19 +1196,15 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
                     key={opt.value}
                     type="button"
                     onClick={() => setDraftStatus(opt.value)}
-                    className={`w-full min-h-[48px] px-3.5 py-2 rounded-xl border text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                    className={`w-full min-h-[50px] px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between gap-3 cursor-pointer ${
                       selected
                         ? 'border-slate-900 bg-slate-900 text-white'
-                        : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+                        : 'border-slate-200 bg-slate-50 text-slate-800'
                     }`}
                   >
                     <div>
                       <div className="text-xs font-semibold">{opt.label}</div>
-                      <div
-                        className={`text-[11px] mt-0.5 ${
-                          selected ? 'text-slate-300' : 'text-slate-500'
-                        }`}
-                      >
+                      <div className={`text-[11px] mt-0.5 ${selected ? 'text-slate-300' : 'text-slate-500'}`}>
                         {opt.desc}
                       </div>
                     </div>
@@ -1006,16 +1214,14 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
               })}
             </div>
 
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-slate-700">
-                跟进备注（选填）
-              </label>
+            <div className="space-y-1">
+              <label className="block text-xs font-semibold text-slate-700">跟进备注（选填）</label>
               <input
                 type="text"
                 value={draftRemark}
                 onChange={(e) => setDraftRemark(e.target.value)}
                 placeholder="例如：已私信 / 已发后台常规邀约"
-                className="w-full h-10 px-3 rounded-xl border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-slate-900"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm text-slate-900 outline-none focus:border-slate-900"
               />
             </div>
 
@@ -1023,15 +1229,15 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
               <button
                 type="button"
                 onClick={() => void handleCopyInviteScript(editingItem)}
-                className="h-11 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="min-h-[46px] rounded-xl border border-slate-300 bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <MessageSquareText className="w-3.5 h-3.5" />
-                <span>复制邀约话术</span>
+                <MessageSquareText className="w-4 h-4" />
+                <span>复制话术</span>
               </button>
               <button
                 type="submit"
                 disabled={savingStatus}
-                className="h-11 rounded-xl bg-[#2563eb] hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                className="min-h-[46px] rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
               >
                 {savingStatus ? '保存中...' : '确认保存'}
               </button>
@@ -1040,11 +1246,11 @@ export const StaffMobilePortal: React.FC<StaffMobilePortalProps> = ({
         </div>
       )}
 
-      {/* Mobile Toast */}
+      {/* 轻量提示 */}
       {toast && (
         <div
           role="status"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg whitespace-nowrap"
+          className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg whitespace-nowrap"
         >
           {toast}
         </div>

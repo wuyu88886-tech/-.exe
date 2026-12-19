@@ -119,6 +119,8 @@ export interface TenantDeviceItem {
 export interface SaasTenantSummary {
   id: number;
   tenantName: string;
+  displayName?: string;
+  avatarUrl?: string;
   contactName: string;
   contactPhoneMasked: string;
   contactEmailMasked: string;

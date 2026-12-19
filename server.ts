@@ -1418,6 +1418,7 @@ async function startServer() {
       saasRoutesMod.createSaasRouter({
         saasDb,
         dispatchDb,
+        dataDir: DATA_DIR,
       })
     );
   }

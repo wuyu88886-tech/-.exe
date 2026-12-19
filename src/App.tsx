@@ -51,19 +51,25 @@ const HEADER_NAV_ITEMS: Array<{ id: NavTabId; label: string }> = [
 function detectInitialPortalMode(): 'admin' | 'staff' | 'tenant' | 'installer_public' {
   if (typeof window === 'undefined') return 'admin';
   const p = window.location.pathname;
-  if (p === '/staff' || p.startsWith('/staff/')) return 'staff';
+  if (p === '/mobile' || p.startsWith('/mobile/') || p === '/staff' || p.startsWith('/staff/')) {
+    return 'staff';
+  }
   if (p === '/tenant' || p.startsWith('/tenant/')) return 'tenant';
   if (p === '/installer' || p.startsWith('/installer/')) return 'installer_public';
   const qs = new URLSearchParams(window.location.search);
-  if (qs.get('portal') === 'staff') return 'staff';
-  if (qs.get('portal') === 'tenant') return 'tenant';
-  if (qs.get('portal') === 'installer') return 'installer_public';
+  const portal = qs.get('portal');
+  if (portal === 'staff' || portal === 'mobile') return 'staff';
+  if (portal === 'tenant') return 'tenant';
+  if (portal === 'installer') return 'installer_public';
   return 'admin';
 }
 
 export default function App() {
   const [portalMode, setPortalMode] = useState<'admin' | 'staff' | 'tenant' | 'installer_public'>(() =>
     detectInitialPortalMode()
+  );
+  const [currentPath, setCurrentPath] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
   );
 
   // Edition & Admin auth state
@@ -100,7 +106,7 @@ export default function App() {
     if (typeof window !== 'undefined') {
       const targetUrl =
         next === 'staff'
-          ? '/staff'
+          ? '/mobile'
           : next === 'tenant'
           ? '/tenant'
           : next === 'installer_public'
@@ -109,12 +115,14 @@ export default function App() {
       if (window.location.pathname !== targetUrl) {
         window.history.pushState({}, '', targetUrl);
       }
+      setCurrentPath(targetUrl);
     }
   }, []);
 
   useEffect(() => {
     const onPopState = () => {
       setPortalMode(detectInitialPortalMode());
+      setCurrentPath(window.location.pathname);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -459,14 +467,19 @@ export default function App() {
     notify(resume ? '已解除队列冻结并恢复采集查验' : '已解除队列冻结（保持暂停状态）');
   };
 
-  // ==================== 员工手机网页端 (/staff) ====================
+  // ==================== 员工手机网页端 (/mobile, /staff) ====================
   if (portalMode === 'staff') {
-    return <StaffMobilePortal onBackToAdminConsole={() => switchPortalMode('admin')} />;
+    return <StaffMobilePortal />;
   }
 
-  // ==================== 付费子后台客户授权中心 (/tenant) ====================
+  // ==================== 子后台业务工作台 (/tenant) ====================
   if (portalMode === 'tenant') {
-    return <TenantPortalView onBackToAdmin={() => switchPortalMode('admin')} />;
+    return (
+      <TenantPortalView
+        currentPath={currentPath}
+        onNavigateHome={() => switchPortalMode('tenant')}
+      />
+    );
   }
 
   // ==================== 免登录独立安装包下载中心 (/installer) ====================

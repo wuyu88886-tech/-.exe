@@ -64,10 +64,10 @@ export function createRequireRoleMiddleware(
   };
 }
 
-const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+export const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const AVATAR_FILE_REGEX = /^avatar_[0-9]+_[0-9]+_[a-f0-9]{12}\.(png|jpg|webp|gif)$/;
 
-const ALLOWED_AVATAR_TYPES: Record<string, { ext: 'png' | 'jpg' | 'webp' | 'gif'; mime: string }> = {
+export const ALLOWED_AVATAR_TYPES: Record<string, { ext: 'png' | 'jpg' | 'webp' | 'gif'; mime: string }> = {
   'image/png': { ext: 'png', mime: 'image/png' },
   'image/jpeg': { ext: 'jpg', mime: 'image/jpeg' },
   'image/jpg': { ext: 'jpg', mime: 'image/jpeg' },
@@ -75,7 +75,7 @@ const ALLOWED_AVATAR_TYPES: Record<string, { ext: 'png' | 'jpg' | 'webp' | 'gif'
   'image/gif': { ext: 'gif', mime: 'image/gif' },
 };
 
-function matchesImageMagicBytes(buf: Buffer, ext: 'png' | 'jpg' | 'webp' | 'gif'): boolean {
+export function matchesImageMagicBytes(buf: Buffer, ext: 'png' | 'jpg' | 'webp' | 'gif'): boolean {
   if (buf.length < 12) return false;
   if (ext === 'png') {
     return (
@@ -684,6 +684,17 @@ export function createDispatchRouter(options: {
       });
     }
     res.json({ ok: true });
+  });
+
+  router.get('/staff/logs', requireStaff, (req: Request, res: Response) => {
+    const staffUser = (req as AuthenticatedRequest).authUser!;
+    const rawLimit = Number(req.query.limit || 50);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(1, Math.floor(rawLimit)), 200) : 50;
+    const items = dispatchDb.listEmployeeOperationLogs({
+      employeeId: staffUser.id,
+      limit,
+    });
+    res.json({ items });
   });
 
   return router;
