@@ -1,20 +1,27 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import {fileURLToPath} from 'url';
-import {defineConfig} from 'vite';
-import {VitePWA} from 'vite-plugin-pwa';
-import {ensurePwaIcons} from './server/pwaIconGenerator.ts';
+import { fileURLToPath } from 'url';
+import { defineConfig } from 'vite';
+import { VitePWA } from 'vite-plugin-pwa';
+import { ensurePwaIcons } from './server/pwaIconGenerator.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(() => {
   ensurePwaIcons(path.resolve(__dirname, 'public'));
 
-  return {
-    plugins: [
-      react(),
-      tailwindcss(),
+  // 桌面 Electron 构建默认关闭 PWA，避免 Service Worker 拦截本地服务请求。
+  // 手机端需要 PWA 时，在构建环境中设置 VITE_ENABLE_PWA=true。
+  const enablePwa = process.env.VITE_ENABLE_PWA === 'true';
+
+  const plugins = [
+    react(),
+    tailwindcss(),
+  ];
+
+  if (enablePwa) {
+    plugins.push(
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
@@ -59,7 +66,12 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/download\//, /^\/downloads\//],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/ws\//,
+            /^\/download\//,
+            /^\/downloads\//,
+          ],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -86,7 +98,6 @@ export default defineConfig(() => {
                 },
                 cacheableResponse: {
                   statuses: [0, 200],
-                },
               },
             },
           ],
@@ -95,18 +106,20 @@ export default defineConfig(() => {
           enabled: false,
           type: 'module',
         },
-      }),
-    ],
+      })
+    );
+  }
+
+  return {
+    base: './',
+    plugins,
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
     },
     server: {
-      // HMR is disabled in AI Studio via DISABLE_HMR env var.
-      // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
-      // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
   };
