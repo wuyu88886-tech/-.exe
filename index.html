@@ -25,14 +25,23 @@
     <div id="root"></div>
 
     <script>
-      // 清理旧版本已经注册的 Service Worker 和缓存，避免桌面 Electron 继续拦截本地请求
-      window.addEventListener('load', async () => {
+      (async () => {
         try {
           if ('serviceWorker' in navigator) {
             const registrations = await navigator.serviceWorker.getRegistrations();
+
             for (const registration of registrations) {
-              await registration.unregister();
+              try {
+                await registration.unregister();
+              } catch (error) {
+                console.warn('unregister failed:', error);
+              }
             }
+
+            // 用空 Service Worker 覆盖旧的 Workbox 脚本
+            await navigator.serviceWorker.register('/sw.js', {
+              scope: '/'
+            }).catch(() => {});
           }
 
           if (window.caches) {
@@ -44,7 +53,7 @@
         } catch (error) {
           console.warn('Service worker cleanup failed:', error);
         }
-      });
+      })();
     </script>
 
     <script type="module" src="/src/main.tsx"></script>
