@@ -1647,7 +1647,7 @@ export class SaasDatabaseService {
       .prepare(`
         UPDATE remote_commands
         SET status = ?, executed_at = ?, result = ?
-        WHERE id = ? AND tenant_id = ?
+        WHERE id = ? AND tenant_id = ? AND status IN ('pending', 'sent')
       `)
       .run(ok ? 'executed' : 'failed', now, String(resultText || '').slice(0, 500), commandId, tenantId);
   }
@@ -2378,14 +2378,16 @@ export class SaasDatabaseService {
         now,
         now
       );
+    const insertedId = Number(res.lastInsertRowid);
     this.writeAuditLog({
       operatorType: 'tenant',
       operatorId: tenantId,
       tenantId,
       action: 'TENANT_TASK_START',
-      afterData: { taskId: Number(res.lastInsertRowid), taskName: input.taskName },
+      afterData: { taskId: insertedId, taskName: input.taskName },
     });
-    return this.listTenantTasks(tenantId)[0];
+    const exact = this.listTenantTasks(tenantId).find((t) => t.id === insertedId);
+    return exact || this.listTenantTasks(tenantId)[0];
   }
 
   public updateTenantTaskStatus(

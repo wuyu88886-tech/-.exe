@@ -292,9 +292,9 @@ export const TenantPortalView: React.FC<TenantPortalViewProps> = ({
           minTodayDiamonds: Number(newTaskMinDiamonds) || 0,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        showToast(data.error || '启动失败');
+        showToast(data?.error || '启动失败');
         await loadPortalData();
         return;
       }
@@ -317,9 +317,9 @@ export const TenantPortalView: React.FC<TenantPortalViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        showToast(data.error || '操作失败');
+        showToast(data?.error || '操作失败');
         return;
       }
       showToast(status === 'running' ? '任务已恢复运行' : status === 'paused' ? '任务已暂停' : '任务已停止');

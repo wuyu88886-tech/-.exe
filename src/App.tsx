@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Menu,
   Compass,
@@ -100,6 +100,7 @@ export default function App() {
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const togglingCollectingRef = useRef(false);
 
   const switchPortalMode = useCallback((next: 'admin' | 'staff' | 'tenant' | 'installer_public') => {
     setPortalMode(next);
@@ -393,34 +394,42 @@ export default function App() {
   };
 
   const handleToggleCollecting = async () => {
-    const next = !isCollecting;
-    if (next) {
-      const ok = await handleDetectPcLocation(true);
-      if (!ok) {
-        notify('未能读取到电脑真实代理出口 IP，请先校准电脑代理后再启动采集');
+    if (togglingCollectingRef.current) return;
+    togglingCollectingRef.current = true;
+    try {
+      const next = !isCollecting;
+      if (next) {
+        const ok = await handleDetectPcLocation(true);
+        if (!ok) {
+          notify('未能读取到电脑真实代理出口 IP，请先校准电脑代理后再启动采集');
+          return;
+        }
+      }
+
+      const res = await apiFetch('/api/collector/state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: next }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(data?.error || '切换采集状态失败');
+        await fetchSummary();
         return;
       }
-    }
 
-    const res = await apiFetch('/api/collector/state', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ active: next }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      notify(data.error || '切换采集状态失败');
-      await fetchSummary();
-      return;
+      setIsCollecting(Boolean(data.isCollecting));
+      if (data.config) setConfig(data.config);
+      notify(
+        next
+          ? '已启动采集与查验同步（外置 Chrome 合格常规邀请 / 进阶邀请自动入池）'
+          : '已暂停采集查验'
+      );
+    } catch {
+      notify('网络异常，切换采集状态失败，请稍后重试');
+    } finally {
+      togglingCollectingRef.current = false;
     }
-
-    setIsCollecting(Boolean(data.isCollecting));
-    if (data.config) setConfig(data.config);
-    notify(
-      next
-        ? '已启动采集与查验同步（外置 Chrome 合格常规邀请 / 进阶邀请自动入池）'
-        : '已暂停采集查验'
-    );
   };
 
   const handleUpdateMinCoins = async (minCoins: number) => {

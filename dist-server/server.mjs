@@ -29751,17 +29751,58 @@ function createDispatchRouter(options) {
       defaultAdminPasswordActive: dispatchDb.isDefaultAdminPasswordActive()
     });
   });
+  const LOGIN_WINDOW_MS = 5 * 60 * 1e3;
+  const LOGIN_MAX_FAILS = 15;
+  const loginFailBuckets = /* @__PURE__ */ new Map();
+  const getLoginLimiterKey = (req, username) => {
+    const fwd = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+    const ip = fwd || req.socket.remoteAddress || "unknown";
+    return `${ip}|${username.trim().toLowerCase()}`;
+  };
+  const isLoginRateLimited = (key) => {
+    const now = Date.now();
+    const list = (loginFailBuckets.get(key) || []).filter((ts) => now - ts < LOGIN_WINDOW_MS);
+    if (list.length === 0) {
+      loginFailBuckets.delete(key);
+      return false;
+    }
+    loginFailBuckets.set(key, list);
+    return list.length >= LOGIN_MAX_FAILS;
+  };
+  const recordLoginFailure = (key) => {
+    const now = Date.now();
+    const list = (loginFailBuckets.get(key) || []).filter((ts) => now - ts < LOGIN_WINDOW_MS);
+    list.push(now);
+    loginFailBuckets.set(key, list);
+    if (loginFailBuckets.size > 2e3) {
+      const oldestKey = loginFailBuckets.keys().next().value;
+      if (oldestKey) loginFailBuckets.delete(oldestKey);
+    }
+  };
   router.post("/auth/login", (req, res) => {
     try {
       const username = String(req.body?.username || "");
       const password = String(req.body?.password || "");
       const expectedRole = req.body?.expectedRole;
-      const result = dispatchDb.login(username, password, expectedRole);
-      res.json(result);
-    } catch (err) {
-      res.status(401).json({
-        error: err instanceof Error ? err.message : "\u767B\u5F55\u5931\u8D25"
-      });
+      const limitKey = getLoginLimiterKey(req, username);
+      if (isLoginRateLimited(limitKey)) {
+        res.status(429).json({
+          error: "\u767B\u5F55\u5931\u8D25\u6B21\u6570\u8FC7\u591A\uFF0C\u8BF7 5 \u5206\u949F\u540E\u518D\u8BD5"
+        });
+        return;
+      }
+      try {
+        const result = dispatchDb.login(username, password, expectedRole);
+        loginFailBuckets.delete(limitKey);
+        res.json(result);
+      } catch (err) {
+        recordLoginFailure(limitKey);
+        res.status(401).json({
+          error: err instanceof Error ? err.message : "\u767B\u5F55\u5931\u8D25"
+        });
+      }
+    } catch {
+      res.status(500).json({ error: "\u767B\u5F55\u670D\u52A1\u6682\u65F6\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5" });
     }
   });
   router.get("/auth/me", (req, res) => {
@@ -30282,23 +30323,71 @@ function getCommandSigningSecret() {
 }
 function hashPasswordScrypt(password) {
   const salt = crypto5.randomBytes(16).toString("hex");
-  const derived = crypto5.scryptSync(password, salt, 64).toString("hex");
-  return `${salt}:${derived}`;
+  const keyLength = 64;
+  const cost = 16384;
+  const blockSize = 8;
+  const parallelism = 1;
+  const hash = crypto5.scryptSync(String(password), salt, keyLength, {
+    N: cost,
+    r: blockSize,
+    p: parallelism,
+    maxmem: 64 * 1024 * 1024
+  }).toString("hex");
+  return `scrypt$${cost}$${blockSize}$${parallelism}$${salt}$${hash}`;
 }
-function verifyPasswordScrypt(password, storedHash) {
-  if (!storedHash || !password) return false;
-  const parts = storedHash.split(":");
-  if (parts.length !== 2) return false;
-  const [salt, expectedHex] = parts;
-  if (!salt || !expectedHex) return false;
-  try {
-    const actual = crypto5.scryptSync(password, salt, 64);
-    const expected = Buffer.from(expectedHex, "hex");
-    if (actual.length !== expected.length) return false;
-    return crypto5.timingSafeEqual(actual, expected);
-  } catch {
-    return false;
+function verifyPasswordScrypt(password, stored) {
+  const rawStored = String(stored || "");
+  const parts = rawStored.split("$");
+  if (parts.length === 6 && parts[0] === "scrypt") {
+    try {
+      const cost = Number(parts[1]);
+      const blockSize = Number(parts[2]);
+      const parallelism = Number(parts[3]);
+      const salt = parts[4];
+      const expectedHash = Buffer.from(parts[5], "hex");
+      if (!Number.isInteger(cost) || cost < 2 || !Number.isInteger(blockSize) || blockSize < 1 || !Number.isInteger(parallelism) || parallelism < 1 || !salt || expectedHash.length !== 64) {
+        return false;
+      }
+      const actualHash = crypto5.scryptSync(
+        String(password),
+        salt,
+        expectedHash.length,
+        {
+          N: cost,
+          r: blockSize,
+          p: parallelism,
+          maxmem: 64 * 1024 * 1024
+        }
+      );
+      return crypto5.timingSafeEqual(expectedHash, actualHash);
+    } catch {
+      return false;
+    }
   }
+  if (parts.length === 2 && parts[0] && parts[1]) {
+    try {
+      const salt = parts[0];
+      const expectedHash = Buffer.from(parts[1], "hex");
+      if (expectedHash.length !== 64) {
+        return false;
+      }
+      const actualHash = crypto5.scryptSync(
+        String(password),
+        salt,
+        expectedHash.length,
+        {
+          N: 16384,
+          r: 8,
+          p: 1,
+          maxmem: 64 * 1024 * 1024
+        }
+      );
+      return crypto5.timingSafeEqual(expectedHash, actualHash);
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 function sha256Hex(value) {
   return crypto5.createHash("sha256").update(value || "").digest("hex");
@@ -31389,7 +31478,7 @@ var init_saasDb = __esm({
         this.db.prepare(`
         UPDATE remote_commands
         SET status = ?, executed_at = ?, result = ?
-        WHERE id = ? AND tenant_id = ?
+        WHERE id = ? AND tenant_id = ? AND status IN ('pending', 'sent')
       `).run(ok ? "executed" : "failed", now, String(resultText || "").slice(0, 500), commandId, tenantId);
       }
       // ==================== 订单与续费申请 ====================
@@ -31951,14 +32040,16 @@ var init_saasDb = __esm({
           now,
           now
         );
+        const insertedId = Number(res.lastInsertRowid);
         this.writeAuditLog({
           operatorType: "tenant",
           operatorId: tenantId,
           tenantId,
           action: "TENANT_TASK_START",
-          afterData: { taskId: Number(res.lastInsertRowid), taskName: input.taskName }
+          afterData: { taskId: insertedId, taskName: input.taskName }
         });
-        return this.listTenantTasks(tenantId)[0];
+        const exact = this.listTenantTasks(tenantId).find((t) => t.id === insertedId);
+        return exact || this.listTenantTasks(tenantId)[0];
       }
       updateTenantTaskStatus(tenantId, taskId, status) {
         if (status === "running") {
@@ -32016,10 +32107,12 @@ function sendError(res, err) {
     });
     return;
   }
+  const safeMsg = err instanceof Error ? err.message : String(err);
+  console.error("[saas:error]", safeMsg.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[REDACTED]"));
   res.status(500).json({
     ok: false,
     code: "ERR_BAD_REQUEST",
-    error: err instanceof Error ? err.message : "\u670D\u52A1\u5668\u5185\u90E8\u9519\u8BEF",
+    error: "\u670D\u52A1\u5668\u5185\u90E8\u9519\u8BEF\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5",
     serverTimeMs: Date.now()
   });
 }
@@ -32508,22 +32601,64 @@ function createSaasRouter(options) {
     const result = saasDb.runExpiryAndReminderSweep();
     res.json({ ok: true, ...result, serverTimeMs: Date.now() });
   });
+  const TENANT_LOGIN_WINDOW_MS = 5 * 60 * 1e3;
+  const TENANT_LOGIN_MAX_FAILS = 15;
+  const tenantLoginFailBuckets = /* @__PURE__ */ new Map();
+  const checkTenantLoginLimit = (key) => {
+    const now = Date.now();
+    const list = (tenantLoginFailBuckets.get(key) || []).filter((ts) => now - ts < TENANT_LOGIN_WINDOW_MS);
+    if (list.length === 0) {
+      tenantLoginFailBuckets.delete(key);
+      return false;
+    }
+    tenantLoginFailBuckets.set(key, list);
+    return list.length >= TENANT_LOGIN_MAX_FAILS;
+  };
+  const recordTenantLoginFail = (key) => {
+    const now = Date.now();
+    const list = (tenantLoginFailBuckets.get(key) || []).filter((ts) => now - ts < TENANT_LOGIN_WINDOW_MS);
+    list.push(now);
+    tenantLoginFailBuckets.set(key, list);
+    if (tenantLoginFailBuckets.size > 2e3) {
+      const oldestKey = tenantLoginFailBuckets.keys().next().value;
+      if (oldestKey) tenantLoginFailBuckets.delete(oldestKey);
+    }
+  };
   const handleTenantLogin = (req, res) => {
     try {
       const meta = getClientMeta(req);
-      const result = saasDb.tenantLogin({
-        username: String(req.body?.username || ""),
-        password: String(req.body?.password || ""),
-        deviceId: String(req.body?.deviceId || "web"),
-        ipAddress: meta.ipAddress,
-        userAgent: meta.userAgent
-      });
-      res.json({
-        ok: true,
-        ...result,
-        tenant: enrichTenantProfile(result.tenant),
-        serverTimeMs: Date.now()
-      });
+      const username = String(req.body?.username || "");
+      const limitKey = `${meta.ipAddress || "unknown"}|${username.trim().toLowerCase()}`;
+      if (checkTenantLoginLimit(limitKey)) {
+        res.status(429).json({
+          ok: false,
+          code: "ERR_RATE_LIMITED",
+          error: "\u767B\u5F55\u5931\u8D25\u6B21\u6570\u8FC7\u591A\uFF0C\u8BF7 5 \u5206\u949F\u540E\u518D\u8BD5",
+          serverTimeMs: Date.now()
+        });
+        return;
+      }
+      try {
+        const result = saasDb.tenantLogin({
+          username,
+          password: String(req.body?.password || ""),
+          deviceId: String(req.body?.deviceId || "web"),
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent
+        });
+        tenantLoginFailBuckets.delete(limitKey);
+        res.json({
+          ok: true,
+          ...result,
+          tenant: enrichTenantProfile(result.tenant),
+          serverTimeMs: Date.now()
+        });
+      } catch (err) {
+        if (err instanceof SaasApiError && err.code === "ERR_INVALID_CREDENTIALS") {
+          recordTenantLoginFail(limitKey);
+        }
+        sendError(res, err);
+      }
     } catch (err) {
       sendError(res, err);
     }
@@ -38742,24 +38877,39 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
     return true;
   }
 
+  function sanitizeMetric(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(1e12, n);
+  }
+
   function mergeTikLeapDedup(items, leagueCode) {
     let newlyAdded = 0;
     const tag = leagueCode ? 'TikLeap \xB7 ' + leagueCode : 'TikLeap \u4ECA\u65E5\u699C';
     for (const item of items) {
-      if (!item || !item.displayId) continue;
+      if (!item || !item.displayId || !validHandle(item.displayId)) continue;
       const key = item.displayId.toLowerCase();
-      const diamonds = Number(item.todayDiamonds || item.coins || 0);
+      const diamonds = sanitizeMetric(item.todayDiamonds || item.coins || 0);
+      const earnings = sanitizeMetric(item.todayEarnings || 0);
+      const revenue = sanitizeMetric(item.todayRevenue || 0);
       const prev = tikleapState.dedupMap.get(key);
       if (!prev) {
-        const merged = { ...item, coins: Math.max(diamonds, 0), todayDiamonds: Math.max(diamonds, 0), source: item.source || tag };
+        const merged = {
+          ...item,
+          coins: diamonds,
+          todayDiamonds: diamonds,
+          todayEarnings: earnings,
+          todayRevenue: revenue,
+          source: item.source || tag,
+        };
         tikleapState.dedupMap.set(key, merged);
         newlyAdded++;
       } else {
         const bestDiamonds = Math.max(prev.todayDiamonds || 0, diamonds);
         prev.todayDiamonds = bestDiamonds;
         prev.coins = Math.max(prev.coins || 0, bestDiamonds);
-        prev.todayEarnings = Math.max(prev.todayEarnings || 0, Number(item.todayEarnings || 0));
-        prev.todayRevenue = Math.max(prev.todayRevenue || 0, Number(item.todayRevenue || 0));
+        prev.todayEarnings = Math.max(prev.todayEarnings || 0, earnings);
+        prev.todayRevenue = Math.max(prev.todayRevenue || 0, revenue);
         if (!prev.source && item.source) prev.source = item.source;
       }
     }
@@ -40899,17 +41049,25 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
           : '<button id="gl-btn-tl-all" style="flex:1;background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">\u5168\u699C\u904D\u5386(18)</button><button id="gl-btn-sync" style="background:#334155;color:#f8fafc;border:0;padding:4px 8px;font-size:11px;cursor:pointer;">\u6293\u5F53\u524D\u9875</button>')
       : '<button id="gl-btn-sync" style="flex:1;background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">\u6293\u53D6\u5F53\u524D\u9875\u9762</button>';
 
+    const escBadgeHtml = (s) =>
+      String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
     badgeEl.innerHTML =
       '<div style="display:flex;justify-content:space-between;align-items:center;font-weight:700;">' +
-      '<span>\u{1F981} \u91D1\u72EE\u91C7\u96C6\u6865\u63A5 v' + SCRIPT_VERSION + '</span>' +
-      '<span style="font-size:11px;color:' + parityColor + ';">' + parityText + '</span>' +
+      '<span>\u{1F981} \u91D1\u72EE\u91C7\u96C6\u6865\u63A5 v' + escBadgeHtml(SCRIPT_VERSION) + '</span>' +
+      '<span style="font-size:11px;color:' + parityColor + ';">' + escBadgeHtml(parityText) + '</span>' +
       '</div>' +
-      '<div style="font-size:11px;color:#cbd5e1;">' + modeLabel + ' \xB7 ' + state.channelMode + '</div>' +
+      '<div style="font-size:11px;color:#cbd5e1;">' + escBadgeHtml(modeLabel) + ' \xB7 ' + escBadgeHtml(state.channelMode) + '</div>' +
       (isBackstage
-        ? '<div style="font-size:11px;color:#f6e090;">\u9636\u6BB5: ' + autoState.phase + ' \xB7 \u6279\u6B21 ' + autoState.loopCount + '</div>'
+        ? '<div style="font-size:11px;color:#f6e090;">\u9636\u6BB5: ' + escBadgeHtml(autoState.phase) + ' \xB7 \u6279\u6B21 ' + autoState.loopCount + '</div>'
         : isTikLeap
         ? '<div style="font-size:11px;color:#f6e090;">\u699C\u5355: ' +
-          (tikleapState.currentLeague || '\u5F85\u542F\u52A8') +
+          escBadgeHtml(tikleapState.currentLeague || '\u5F85\u542F\u52A8') +
           ' \xB7 \u5B8C\u6210 ' +
           tikleapState.completedLeagues.length +
           '/18 \xB7 \u8DF3\u8FC7 ' +
@@ -40918,8 +41076,8 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
           tikleapState.dedupMap.size +
           '</div>'
         : '') +
-      '<div style="font-size:11px;color:#94a3b8;">\u51FA\u53E3: ' + geoText + '</div>' +
-      '<div style="font-size:11px;color:' + (state.lastError ? '#fca5a5' : '#e2e8f0') + ';line-height:1.35;">' + state.lastStatus + '</div>' +
+      '<div style="font-size:11px;color:#94a3b8;">\u51FA\u53E3: ' + escBadgeHtml(geoText) + '</div>' +
+      '<div style="font-size:11px;color:' + (state.lastError ? '#fca5a5' : '#e2e8f0') + ';line-height:1.35;">' + escBadgeHtml(state.lastStatus) + '</div>' +
       '<div style="display:flex;gap:6px;margin-top:2px;">' +
       '<button id="gl-btn-geo" style="background:#1e293b;color:#f6e090;border:1px solid #475569;padding:4px 8px;font-size:11px;cursor:pointer;">\u6821\u51C6\u540C\u6B65</button>' +
       controlButtons +
@@ -43396,13 +43554,20 @@ async function startServer() {
     await streamInstallerPackage(APP_ROOT_DIR, store.config.installedVersion, "master", req, res, "zip");
   });
   app.get("/api/exports/download/:filename", (req, res) => {
-    const safeName = path8.basename(String(req.params.filename || ""));
-    const fullPath = path8.join(EXPORTS_DIR, safeName);
-    if (!safeName || !fs8.existsSync(fullPath)) {
+    const rawParam = String(req.params.filename || "");
+    const safeName = path8.basename(rawParam);
+    if (!safeName || safeName !== rawParam || !safeName.toLowerCase().endsWith(".csv") || safeName.includes("\0")) {
+      res.status(400).send("\u5BFC\u51FA\u6587\u4EF6\u540D\u4E0D\u5408\u6CD5");
+      return;
+    }
+    const exportsRoot = path8.resolve(EXPORTS_DIR);
+    const fullPath = path8.resolve(EXPORTS_DIR, safeName);
+    if (!fullPath.startsWith(exportsRoot + path8.sep) || !fs8.existsSync(fullPath)) {
       res.status(404).send("\u5BFC\u51FA\u6587\u4EF6\u4E0D\u5B58\u5728\u6216\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u751F\u6210\u5BFC\u51FA\u6587\u4EF6");
       return;
     }
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader(
       "Content-Disposition",
       `attachment; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
@@ -44302,6 +44467,17 @@ async function startServer() {
     try {
       const authHeader = String(req.headers.authorization || "");
       const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      if (APP_EDITION !== "collector" && dispatchDb) {
+        if (!bearerToken) {
+          res.status(401).json({ error: "\u8BF7\u5148\u767B\u5F55\u603B\u7BA1\u7406\u540E\u53F0\u540E\u518D\u6267\u884C\u5168\u91CF\u91CD\u7F6E" });
+          return;
+        }
+        const user = dispatchDb.validateToken(bearerToken);
+        if (!user || user.role !== "admin") {
+          res.status(403).json({ error: "\u4EC5\u603B\u7BA1\u7406\u5458\u53EF\u6267\u884C\u5168\u91CF\u6E05\u7A7A\u4E0E\u91CD\u7F6E\u64CD\u4F5C" });
+          return;
+        }
+      }
       if (pendingSaveTimer) {
         clearTimeout(pendingSaveTimer);
         pendingSaveTimer = null;
@@ -45026,8 +45202,17 @@ async function startServer() {
       process.exit(0);
     }
   };
+  const redactServerLog = (text) => text.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[REDACTED]").replace(/("(?:password|token|accessToken|agentToken|secret|cookie)"\s*:\s*")[^"]*(")/gi, "$1[REDACTED]$2");
   process.on("SIGINT", () => void flushAllDataBeforeExit("SIGINT"));
   process.on("SIGTERM", () => void flushAllDataBeforeExit("SIGTERM"));
+  process.on("unhandledRejection", (reason) => {
+    const msg = reason instanceof Error ? reason.stack || reason.message : String(reason);
+    console.error("[server:unhandledRejection]", redactServerLog(msg).slice(0, 2e3));
+  });
+  process.on("uncaughtException", (err) => {
+    const msg = err instanceof Error ? err.stack || err.message : String(err);
+    console.error("[server:uncaughtException]", redactServerLog(msg).slice(0, 2e3));
+  });
   process.on("beforeExit", () => {
     saveStoreNow(store);
     dispatchDb?.checkpointWal();

@@ -399,24 +399,39 @@
     return true;
   }
 
+  function sanitizeMetric(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(1e12, n);
+  }
+
   function mergeTikLeapDedup(items, leagueCode) {
     let newlyAdded = 0;
     const tag = leagueCode ? 'TikLeap · ' + leagueCode : 'TikLeap 今日榜';
     for (const item of items) {
-      if (!item || !item.displayId) continue;
+      if (!item || !item.displayId || !validHandle(item.displayId)) continue;
       const key = item.displayId.toLowerCase();
-      const diamonds = Number(item.todayDiamonds || item.coins || 0);
+      const diamonds = sanitizeMetric(item.todayDiamonds || item.coins || 0);
+      const earnings = sanitizeMetric(item.todayEarnings || 0);
+      const revenue = sanitizeMetric(item.todayRevenue || 0);
       const prev = tikleapState.dedupMap.get(key);
       if (!prev) {
-        const merged = { ...item, coins: Math.max(diamonds, 0), todayDiamonds: Math.max(diamonds, 0), source: item.source || tag };
+        const merged = {
+          ...item,
+          coins: diamonds,
+          todayDiamonds: diamonds,
+          todayEarnings: earnings,
+          todayRevenue: revenue,
+          source: item.source || tag,
+        };
         tikleapState.dedupMap.set(key, merged);
         newlyAdded++;
       } else {
         const bestDiamonds = Math.max(prev.todayDiamonds || 0, diamonds);
         prev.todayDiamonds = bestDiamonds;
         prev.coins = Math.max(prev.coins || 0, bestDiamonds);
-        prev.todayEarnings = Math.max(prev.todayEarnings || 0, Number(item.todayEarnings || 0));
-        prev.todayRevenue = Math.max(prev.todayRevenue || 0, Number(item.todayRevenue || 0));
+        prev.todayEarnings = Math.max(prev.todayEarnings || 0, earnings);
+        prev.todayRevenue = Math.max(prev.todayRevenue || 0, revenue);
         if (!prev.source && item.source) prev.source = item.source;
       }
     }
@@ -2556,17 +2571,25 @@
           : '<button id="gl-btn-tl-all" style="flex:1;background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">全榜遍历(18)</button><button id="gl-btn-sync" style="background:#334155;color:#f8fafc;border:0;padding:4px 8px;font-size:11px;cursor:pointer;">抓当前页</button>')
       : '<button id="gl-btn-sync" style="flex:1;background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">抓取当前页面</button>';
 
+    const escBadgeHtml = (s) =>
+      String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
     badgeEl.innerHTML =
       '<div style="display:flex;justify-content:space-between;align-items:center;font-weight:700;">' +
-      '<span>🦁 金狮采集桥接 v' + SCRIPT_VERSION + '</span>' +
-      '<span style="font-size:11px;color:' + parityColor + ';">' + parityText + '</span>' +
+      '<span>🦁 金狮采集桥接 v' + escBadgeHtml(SCRIPT_VERSION) + '</span>' +
+      '<span style="font-size:11px;color:' + parityColor + ';">' + escBadgeHtml(parityText) + '</span>' +
       '</div>' +
-      '<div style="font-size:11px;color:#cbd5e1;">' + modeLabel + ' · ' + state.channelMode + '</div>' +
+      '<div style="font-size:11px;color:#cbd5e1;">' + escBadgeHtml(modeLabel) + ' · ' + escBadgeHtml(state.channelMode) + '</div>' +
       (isBackstage
-        ? '<div style="font-size:11px;color:#f6e090;">阶段: ' + autoState.phase + ' · 批次 ' + autoState.loopCount + '</div>'
+        ? '<div style="font-size:11px;color:#f6e090;">阶段: ' + escBadgeHtml(autoState.phase) + ' · 批次 ' + autoState.loopCount + '</div>'
         : isTikLeap
         ? '<div style="font-size:11px;color:#f6e090;">榜单: ' +
-          (tikleapState.currentLeague || '待启动') +
+          escBadgeHtml(tikleapState.currentLeague || '待启动') +
           ' · 完成 ' +
           tikleapState.completedLeagues.length +
           '/18 · 跳过 ' +
@@ -2575,8 +2598,8 @@
           tikleapState.dedupMap.size +
           '</div>'
         : '') +
-      '<div style="font-size:11px;color:#94a3b8;">出口: ' + geoText + '</div>' +
-      '<div style="font-size:11px;color:' + (state.lastError ? '#fca5a5' : '#e2e8f0') + ';line-height:1.35;">' + state.lastStatus + '</div>' +
+      '<div style="font-size:11px;color:#94a3b8;">出口: ' + escBadgeHtml(geoText) + '</div>' +
+      '<div style="font-size:11px;color:' + (state.lastError ? '#fca5a5' : '#e2e8f0') + ';line-height:1.35;">' + escBadgeHtml(state.lastStatus) + '</div>' +
       '<div style="display:flex;gap:6px;margin-top:2px;">' +
       '<button id="gl-btn-geo" style="background:#1e293b;color:#f6e090;border:1px solid #475569;padding:4px 8px;font-size:11px;cursor:pointer;">校准同步</button>' +
       controlButtons +

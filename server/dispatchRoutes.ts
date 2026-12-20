@@ -126,18 +126,65 @@ export function createDispatchRouter(options: {
     });
   });
 
+  // 轻量内存登录失败限流（单 IP + 账号 5 分钟内最多连续失败 15 次，登录成功即清零）
+  const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+  const LOGIN_MAX_FAILS = 15;
+  const loginFailBuckets = new Map<string, number[]>();
+
+  const getLoginLimiterKey = (req: Request, username: string) => {
+    const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    const ip = fwd || req.socket.remoteAddress || 'unknown';
+    return `${ip}|${username.trim().toLowerCase()}`;
+  };
+
+  const isLoginRateLimited = (key: string): boolean => {
+    const now = Date.now();
+    const list = (loginFailBuckets.get(key) || []).filter((ts) => now - ts < LOGIN_WINDOW_MS);
+    if (list.length === 0) {
+      loginFailBuckets.delete(key);
+      return false;
+    }
+    loginFailBuckets.set(key, list);
+    return list.length >= LOGIN_MAX_FAILS;
+  };
+
+  const recordLoginFailure = (key: string): void => {
+    const now = Date.now();
+    const list = (loginFailBuckets.get(key) || []).filter((ts) => now - ts < LOGIN_WINDOW_MS);
+    list.push(now);
+    loginFailBuckets.set(key, list);
+    if (loginFailBuckets.size > 2000) {
+      const oldestKey = loginFailBuckets.keys().next().value;
+      if (oldestKey) loginFailBuckets.delete(oldestKey);
+    }
+  };
+
   router.post('/auth/login', (req: Request, res: Response) => {
     try {
       const username = String(req.body?.username || '');
       const password = String(req.body?.password || '');
       const expectedRole = req.body?.expectedRole as UserRole | undefined;
+      const limitKey = getLoginLimiterKey(req, username);
 
-      const result = dispatchDb.login(username, password, expectedRole);
-      res.json(result);
-    } catch (err) {
-      res.status(401).json({
-        error: err instanceof Error ? err.message : '登录失败',
-      });
+      if (isLoginRateLimited(limitKey)) {
+        res.status(429).json({
+          error: '登录失败次数过多，请 5 分钟后再试',
+        });
+        return;
+      }
+
+      try {
+        const result = dispatchDb.login(username, password, expectedRole);
+        loginFailBuckets.delete(limitKey);
+        res.json(result);
+      } catch (err) {
+        recordLoginFailure(limitKey);
+        res.status(401).json({
+          error: err instanceof Error ? err.message : '登录失败',
+        });
+      }
+    } catch {
+      res.status(500).json({ error: '登录服务暂时不可用，请稍后重试' });
     }
   });
 

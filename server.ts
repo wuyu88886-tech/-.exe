@@ -1372,13 +1372,20 @@ async function startServer() {
   });
 
   app.get('/api/exports/download/:filename', (req: Request, res: Response) => {
-    const safeName = path.basename(String(req.params.filename || ''));
-    const fullPath = path.join(EXPORTS_DIR, safeName);
-    if (!safeName || !fs.existsSync(fullPath)) {
+    const rawParam = String(req.params.filename || '');
+    const safeName = path.basename(rawParam);
+    if (!safeName || safeName !== rawParam || !safeName.toLowerCase().endsWith('.csv') || safeName.includes('\0')) {
+      res.status(400).send('导出文件名不合法');
+      return;
+    }
+    const exportsRoot = path.resolve(EXPORTS_DIR);
+    const fullPath = path.resolve(EXPORTS_DIR, safeName);
+    if (!fullPath.startsWith(exportsRoot + path.sep) || !fs.existsSync(fullPath)) {
       res.status(404).send('导出文件不存在或已过期，请重新生成导出文件');
       return;
     }
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
@@ -2453,6 +2460,18 @@ async function startServer() {
       const authHeader = String(req.headers.authorization || '');
       const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
 
+      if (APP_EDITION !== 'collector' && dispatchDb) {
+        if (!bearerToken) {
+          res.status(401).json({ error: '请先登录总管理后台后再执行全量重置' });
+          return;
+        }
+        const user = dispatchDb.validateToken(bearerToken);
+        if (!user || user.role !== 'admin') {
+          res.status(403).json({ error: '仅总管理员可执行全量清空与重置操作' });
+          return;
+        }
+      }
+
       if (pendingSaveTimer) {
         clearTimeout(pendingSaveTimer);
         pendingSaveTimer = null;
@@ -3317,8 +3336,21 @@ async function startServer() {
       process.exit(0);
     }
   };
+  const redactServerLog = (text: string): string =>
+    text
+      .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[REDACTED]')
+      .replace(/("(?:password|token|accessToken|agentToken|secret|cookie)"\s*:\s*")[^"]*(")/gi, '$1[REDACTED]$2');
+
   process.on('SIGINT', () => void flushAllDataBeforeExit('SIGINT'));
   process.on('SIGTERM', () => void flushAllDataBeforeExit('SIGTERM'));
+  process.on('unhandledRejection', (reason) => {
+    const msg = reason instanceof Error ? reason.stack || reason.message : String(reason);
+    console.error('[server:unhandledRejection]', redactServerLog(msg).slice(0, 2000));
+  });
+  process.on('uncaughtException', (err) => {
+    const msg = err instanceof Error ? err.stack || err.message : String(err);
+    console.error('[server:uncaughtException]', redactServerLog(msg).slice(0, 2000));
+  });
   process.on('beforeExit', () => {
     saveStoreNow(store);
     dispatchDb?.checkpointWal();

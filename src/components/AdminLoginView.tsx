@@ -44,6 +44,7 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError(null);
     setLoading(true);
 
@@ -89,9 +90,12 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({
         return;
       }
 
-      // 若是禁用等 403 状态，直接给出明确原因
-      if (empRes.status === 403) {
-        setError(empData?.error || '该账号已被禁用或无权登录');
+      // 若是禁用/限流状态，直接给出明确原因，不再重复穿透到租户登录
+      if (empRes.status === 403 || empRes.status === 429) {
+        setError(
+          empData?.error ||
+            (empRes.status === 429 ? '登录失败次数过多，请 5 分钟后再试' : '该账号已被禁用或无权登录')
+        );
         return;
       }
 

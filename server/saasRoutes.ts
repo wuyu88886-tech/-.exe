@@ -56,10 +56,12 @@ function sendError(res: Response, err: unknown): void {
     });
     return;
   }
+  const safeMsg = err instanceof Error ? err.message : String(err);
+  console.error('[saas:error]', safeMsg.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[REDACTED]'));
   res.status(500).json({
     ok: false,
     code: 'ERR_BAD_REQUEST',
-    error: err instanceof Error ? err.message : '服务器内部错误',
+    error: '服务器内部错误，请稍后重试',
     serverTimeMs: Date.now(),
   });
 }
@@ -597,22 +599,68 @@ export function createSaasRouter(options: {
 
   // ==================== 二、子后台接口 (/api/tenant/* + 兼容别名) ====================
 
+  // 轻量内存登录失败限流（单 IP + 账号 5 分钟内最多连续失败 15 次，登录成功即清零）
+  const TENANT_LOGIN_WINDOW_MS = 5 * 60 * 1000;
+  const TENANT_LOGIN_MAX_FAILS = 15;
+  const tenantLoginFailBuckets = new Map<string, number[]>();
+
+  const checkTenantLoginLimit = (key: string): boolean => {
+    const now = Date.now();
+    const list = (tenantLoginFailBuckets.get(key) || []).filter((ts) => now - ts < TENANT_LOGIN_WINDOW_MS);
+    if (list.length === 0) {
+      tenantLoginFailBuckets.delete(key);
+      return false;
+    }
+    tenantLoginFailBuckets.set(key, list);
+    return list.length >= TENANT_LOGIN_MAX_FAILS;
+  };
+
+  const recordTenantLoginFail = (key: string): void => {
+    const now = Date.now();
+    const list = (tenantLoginFailBuckets.get(key) || []).filter((ts) => now - ts < TENANT_LOGIN_WINDOW_MS);
+    list.push(now);
+    tenantLoginFailBuckets.set(key, list);
+    if (tenantLoginFailBuckets.size > 2000) {
+      const oldestKey = tenantLoginFailBuckets.keys().next().value;
+      if (oldestKey) tenantLoginFailBuckets.delete(oldestKey);
+    }
+  };
+
   const handleTenantLogin = (req: Request, res: Response) => {
     try {
       const meta = getClientMeta(req);
-      const result = saasDb.tenantLogin({
-        username: String(req.body?.username || ''),
-        password: String(req.body?.password || ''),
-        deviceId: String(req.body?.deviceId || 'web'),
-        ipAddress: meta.ipAddress,
-        userAgent: meta.userAgent,
-      });
-      res.json({
-        ok: true,
-        ...result,
-        tenant: enrichTenantProfile(result.tenant),
-        serverTimeMs: Date.now(),
-      });
+      const username = String(req.body?.username || '');
+      const limitKey = `${meta.ipAddress || 'unknown'}|${username.trim().toLowerCase()}`;
+      if (checkTenantLoginLimit(limitKey)) {
+        res.status(429).json({
+          ok: false,
+          code: 'ERR_RATE_LIMITED',
+          error: '登录失败次数过多，请 5 分钟后再试',
+          serverTimeMs: Date.now(),
+        });
+        return;
+      }
+      try {
+        const result = saasDb.tenantLogin({
+          username,
+          password: String(req.body?.password || ''),
+          deviceId: String(req.body?.deviceId || 'web'),
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        });
+        tenantLoginFailBuckets.delete(limitKey);
+        res.json({
+          ok: true,
+          ...result,
+          tenant: enrichTenantProfile(result.tenant),
+          serverTimeMs: Date.now(),
+        });
+      } catch (err) {
+        if (err instanceof SaasApiError && err.code === 'ERR_INVALID_CREDENTIALS') {
+          recordTenantLoginFail(limitKey);
+        }
+        sendError(res, err);
+      }
     } catch (err) {
       sendError(res, err);
     }

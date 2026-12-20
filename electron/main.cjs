@@ -48,21 +48,104 @@ function getWritableDirs() {
   return { userDataDir, dataDir, logsDir, browserCacheDir, exportsDir };
 }
 
+function redactSensitive(text) {
+  return String(text || '')
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[REDACTED]')
+    .replace(/("(?:password|token|accessToken|agentToken|secret|cookie)"\s*:\s*")[^"]*(")/gi, '$1[REDACTED]$2')
+    .replace(/((?:password|token|accessToken|agentToken|secret)=)[^&\s]+/gi, '$1[REDACTED]');
+}
+
 function initLogger(logsDir) {
   const dateTag = new Date().toISOString().slice(0, 10);
   logFilePath = path.join(logsDir, `desktop-${dateTag}.log`);
-  logStream = fs.createWriteStream(logFilePath, { flags: 'a' });
+  try {
+    logStream = fs.createWriteStream(logFilePath, { flags: 'a' });
+    logStream.on('error', (err) => {
+      try {
+        process.stderr.write(`[logger:error] ${String(err)}\n`);
+      } catch {
+        // ignore stderr failures
+      }
+      logStream = null;
+    });
+  } catch (err) {
+    process.stderr.write(`[logger:init-error] ${String(err)}\n`);
+    logStream = null;
+  }
   writeLog(`=== 启动 ${APP_TITLE} v${APP_VERSION} ===`);
   writeLog(`平台: ${process.platform} ${process.arch} | 数据目录: ${path.dirname(logsDir)}`);
 }
 
 function writeLog(message) {
-  const line = `[${new Date().toISOString()}] ${message}\n`;
-  if (logStream) {
-    logStream.write(line);
+  const line = `[${new Date().toISOString()}] ${redactSensitive(message)}\n`;
+  if (logStream && !logStream.destroyed) {
+    try {
+      logStream.write(line);
+    } catch {
+      // ignore stream write failures
+    }
   }
-  process.stdout.write(line);
+  try {
+    process.stdout.write(line);
+  } catch {
+    // ignore stdout failures
+  }
 }
+
+function safeOpenExternal(rawUrl) {
+  const value = String(rawUrl || '').trim();
+  if (!/^https?:\/\//i.test(value)) return Promise.resolve(false);
+  return shell.openExternal(value).then(
+    () => true,
+    (err) => {
+      writeLog(`[external:error] 打开外部链接失败: ${err?.message || String(err)}`);
+      return false;
+    }
+  );
+}
+
+function getSafeParentWindow() {
+  return mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+}
+
+function getAllowedLocalOrigin() {
+  const port = Number(currentConfig?.port) || 3000;
+  return `http://127.0.0.1:${port}`;
+}
+
+function isAllowedNavigationUrl(rawUrl) {
+  const val = String(rawUrl || '');
+  if (val.startsWith('data:text/html')) return true;
+  try {
+    const u = new URL(val);
+    return u.origin === getAllowedLocalOrigin();
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedIpcSender(event, channel) {
+  const senderUrl = String(event?.senderFrame?.url || event?.sender?.getURL?.() || '');
+  const ok = isAllowedNavigationUrl(senderUrl);
+  if (!ok) {
+    writeLog(`[ipc-invalid] channel=${channel} origin=${senderUrl || '(empty)'}`);
+  }
+  return ok;
+}
+
+function assertIpcSender(event, channel) {
+  if (!isAllowedIpcSender(event, channel)) {
+    throw new Error('非受信任的窗口来源，已拒绝 IPC 请求');
+  }
+}
+
+const EDITABLE_CONFIG_KEYS = new Set([
+  'browserPath',
+  'autoOpenUi',
+  'licenseServerUrl',
+  'agentToken',
+  'lastKnownBrowser',
+]);
 
 function buildFallbackErrorDataUrl(title, message, detail) {
   const esc = (s) =>
@@ -136,7 +219,7 @@ async function exportDiagnosticsWithDialog(parentWindow, dirs) {
     }
   }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const res = await dialog.showSaveDialog(parentWindow || undefined, {
+  const res = await dialog.showSaveDialog(getSafeParentWindow(), {
     title: '导出诊断日志',
     defaultPath: `goldenlion-diagnostics-${stamp}.json`,
     filters: [{ name: 'JSON 诊断报告 (*.json)', extensions: ['json'] }],
@@ -144,8 +227,14 @@ async function exportDiagnosticsWithDialog(parentWindow, dirs) {
   if (res.canceled || !res.filePath) {
     return { ok: false, canceled: true };
   }
-  fs.writeFileSync(res.filePath, JSON.stringify(payload, null, 2), 'utf8');
-  return { ok: true, path: res.filePath };
+  try {
+    fs.writeFileSync(res.filePath, redactSensitive(JSON.stringify(payload, null, 2)), 'utf8');
+    return { ok: true, path: res.filePath };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    writeLog(`[diagnostics:error] 写入诊断报告失败: ${msg}`);
+    return { ok: false, error: `写入诊断日志失败: ${msg}` };
+  }
 }
 
 function waitForServerReady(port, timeoutMs = 25000) {
@@ -241,17 +330,28 @@ function startBackendServer(dirs, cfg, detectedBrowser) {
 
   writeLog(`启动本地后端: port=${cfg.port}, edition=${cfg.edition}, browser=${env.CHROME_PATH || 'auto'}`);
 
-  serverProc = spawn(process.execPath, spawnArgs, {
-    cwd: dirs.userDataDir,
-    env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
+  try {
+    serverProc = spawn(process.execPath, spawnArgs, {
+      cwd: dirs.userDataDir,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+  } catch (err) {
+    backendExitInfo = `spawn_error=${err?.message || String(err)} at ${new Date().toISOString()}`;
+    writeLog(`[backend:spawn-error] ${backendExitInfo}`);
+    serverProc = null;
+    return;
+  }
 
-  serverProc.stdout.on('data', (chunk) => {
+  serverProc.on('error', (err) => {
+    backendExitInfo = `proc_error=${err?.message || String(err)} at ${new Date().toISOString()}`;
+    writeLog(`[backend:error] ${backendExitInfo}`);
+  });
+  serverProc.stdout?.on('data', (chunk) => {
     writeLog(`[backend] ${String(chunk).trimEnd()}`);
   });
-  serverProc.stderr.on('data', (chunk) => {
+  serverProc.stderr?.on('data', (chunk) => {
     writeLog(`[backend:err] ${String(chunk).trimEnd()}`);
   });
   serverProc.on('exit', (code, signal) => {
@@ -281,15 +381,18 @@ function getUserscriptSourcePath() {
 
 async function exportUserscriptWithDialog(parentWindow) {
   const src = getUserscriptSourcePath();
+  const safeWin = getSafeParentWindow();
   if (!src) {
-    dialog.showMessageBox(parentWindow, {
-      type: 'warning',
-      title: '未找到油猴脚本',
-      message: '未找到随包附带的 goldenlion-bridge.user.js 文件。',
-    });
+    if (safeWin) {
+      dialog.showMessageBox(safeWin, {
+        type: 'warning',
+        title: '未找到油猴脚本',
+        message: '未找到随包附带的 goldenlion-bridge.user.js 文件。',
+      }).catch(() => {});
+    }
     return { ok: false, error: 'userscript not found' };
   }
-  const result = await dialog.showSaveDialog(parentWindow, {
+  const result = await dialog.showSaveDialog(safeWin, {
     title: '导出 Tampermonkey 油猴桥接脚本',
     defaultPath: 'goldenlion-bridge.user.js',
     filters: [{ name: 'Userscript (*.user.js)', extensions: ['js'] }],
@@ -297,8 +400,14 @@ async function exportUserscriptWithDialog(parentWindow) {
   if (result.canceled || !result.filePath) {
     return { ok: false, canceled: true };
   }
-  fs.copyFileSync(src, result.filePath);
-  return { ok: true, path: result.filePath };
+  try {
+    fs.copyFileSync(src, result.filePath);
+    return { ok: true, path: result.filePath };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    writeLog(`[userscript:error] 导出油猴脚本失败: ${msg}`);
+    return { ok: false, error: `导出油猴脚本失败: ${msg}` };
+  }
 }
 
 function buildAppMenu(dirs) {
@@ -309,10 +418,10 @@ function buildAppMenu(dirs) {
         {
           label: '打开管理界面',
           click: () => {
-            if (mainWindow) {
-              mainWindow.loadURL(`http://127.0.0.1:${currentConfig.port}`);
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.loadURL(getAllowedLocalOrigin());
+              if (mainWindow.isMinimized()) mainWindow.restore();
               mainWindow.focus();
-              主窗口.webContents.openDevTools({ mode: 'detach' });
             }
           },
         },
@@ -338,26 +447,26 @@ function buildAppMenu(dirs) {
           label: '检测本机 Chromium / Chrome / Edge',
           click: () => {
             const info = detectBrowserExecutable(currentConfig.browserPath, getResourcesDir());
-            dialog.showMessageBox(mainWindow, {
+            dialog.showMessageBox(getSafeParentWindow(), {
               type: info.found ? 'info' : 'warning',
               title: '浏览器检测结果',
               message: info.found
                 ? `已检测到可用浏览器：${info.label}\n路径：${info.path}`
                 : '未检测到 Chrome / Edge / Chromium，请点击「手动选择浏览器可执行文件」或安装 Google Chrome。',
-            });
+            }).catch(() => {});
           },
         },
         {
           label: '手动选择浏览器可执行文件...',
           click: async () => {
-            const pick = await chooseBrowserExecutable(mainWindow);
+            const pick = await chooseBrowserExecutable(getSafeParentWindow());
             if (!pick.canceled && pick.path) {
               currentConfig = saveDesktopConfig(dirs.userDataDir, {
                 ...currentConfig,
                 browserPath: pick.path,
                 lastKnownBrowser: pick.path,
               });
-              const choice = await dialog.showMessageBox(mainWindow, {
+              const choice = await dialog.showMessageBox(getSafeParentWindow(), {
                 type: 'question',
                 buttons: ['立即重启后端生效', '稍后手动重启'],
                 defaultId: 0,
@@ -368,7 +477,9 @@ function buildAppMenu(dirs) {
                 const detected = detectBrowserExecutable(currentConfig.browserPath, getResourcesDir());
                 startBackendServer(dirs, currentConfig, detected);
                 await waitForServerReady(currentConfig.port).catch(() => {});
-                mainWindow?.reload();
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                  mainWindow.reload();
+                }
               }
             }
           },
@@ -376,7 +487,7 @@ function buildAppMenu(dirs) {
         { type: 'separator' },
         {
           label: '导出油猴脚本 (goldenlion-bridge.user.js)...',
-          click: () => exportUserscriptWithDialog(mainWindow),
+          click: () => exportUserscriptWithDialog(getSafeParentWindow()),
         },
       ],
     },
@@ -387,7 +498,7 @@ function buildAppMenu(dirs) {
           label: '查看当前授权与设备信息',
           click: () => {
             const snap = licenseGuard.getSnapshot();
-            dialog.showMessageBox(mainWindow, {
+            dialog.showMessageBox(getSafeParentWindow(), {
               type: snap.authorized ? 'info' : 'warning',
               title: '授权与设备绑定状态',
               message: [
@@ -398,18 +509,18 @@ function buildAppMenu(dirs) {
                   ? `今日采集：${snap.todayCollected} / ${snap.dailyLimit || '不限'}`
                   : '如需接入 SaaS 总后台计费授权，请在数据目录 desktop-config.json 中填写 licenseServerUrl 和 agentToken 后重启。',
               ].join('\n'),
-            });
+            }).catch(() => {});
           },
         },
         {
           label: '立即同步授权心跳',
           click: async () => {
             const snap = await licenseGuard.sendHeartbeat();
-            dialog.showMessageBox(mainWindow, {
+            dialog.showMessageBox(getSafeParentWindow(), {
               type: snap.authorized ? 'info' : 'warning',
               title: '心跳同步结果',
               message: `${snap.reasonLabel}：${snap.message}`,
-            });
+            }).catch(() => {});
           },
         },
       ],
@@ -419,11 +530,15 @@ function buildAppMenu(dirs) {
       submenu: [
         {
           label: '打开开发者工具',
-          click: () => mainWindow?.webContents.openDevTools({ mode: 'detach' }),
+          click: () => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.openDevTools({ mode: 'detach' });
+            }
+          },
         },
         {
           label: '导出诊断日志...',
-          click: () => exportDiagnosticsWithDialog(mainWindow, dirs),
+          click: () => exportDiagnosticsWithDialog(getSafeParentWindow(), dirs),
         },
         {
           label: '查看中文安装说明',
@@ -432,11 +547,11 @@ function buildAppMenu(dirs) {
             if (fs.existsSync(docPath)) {
               shell.openPath(docPath);
             } else {
-              dialog.showMessageBox(mainWindow, {
+              dialog.showMessageBox(getSafeParentWindow(), {
                 type: 'info',
                 title: '关于本程序',
                 message: `${APP_TITLE} v${APP_VERSION}\n数据目录：${dirs.userDataDir}`,
-              });
+              }).catch(() => {});
             }
           },
         },
@@ -448,36 +563,55 @@ function buildAppMenu(dirs) {
 }
 
 function registerIpcHandlers(dirs) {
-  ipcMain.handle('gl:get-config', () => ({
-    ...currentConfig,
-    userDataDir: dirs.userDataDir,
-    logsDir: dirs.logsDir,
-    browserCacheDir: dirs.browserCacheDir,
-    // 不向前端暴露完整 token 明文，仅告知是否已配置
-    agentToken: currentConfig.agentToken ? '********' : '',
-    agentTokenConfigured: Boolean(currentConfig.agentToken),
-  }));
+  ipcMain.handle('gl:get-config', (event) => {
+    assertIpcSender(event, 'gl:get-config');
+    return {
+      ...currentConfig,
+      userDataDir: dirs.userDataDir,
+      logsDir: dirs.logsDir,
+      browserCacheDir: dirs.browserCacheDir,
+      // 不向前端暴露完整 token 明文，仅告知是否已配置
+      agentToken: currentConfig.agentToken ? '********' : '',
+      agentTokenConfigured: Boolean(currentConfig.agentToken),
+    };
+  });
 
-  ipcMain.handle('gl:save-config', async (_event, patch) => {
+  ipcMain.handle('gl:save-config', async (event, patch) => {
+    assertIpcSender(event, 'gl:save-config');
+    const safePatch = {};
+    if (patch && typeof patch === 'object' && !Array.isArray(patch)) {
+      for (const [k, v] of Object.entries(patch)) {
+        if (!EDITABLE_CONFIG_KEYS.has(k)) {
+          writeLog(`[ipc-invalid] gl:save-config 忽略非白名单字段: ${k}`);
+          continue;
+        }
+        safePatch[k] = v;
+      }
+    }
     const merged = {
       ...currentConfig,
-      ...(patch && typeof patch === 'object' ? patch : {}),
+      ...safePatch,
     };
-    if (patch && patch.agentToken === '********') {
+    if (safePatch.agentToken === '********') {
       merged.agentToken = currentConfig.agentToken;
     }
     currentConfig = saveDesktopConfig(dirs.userDataDir, merged);
     licenseGuard.configure(currentConfig);
     licenseGuard.start(45000);
-    return { ok: true, config: { ...currentConfig, agentToken: currentConfig.agentToken ? '********' : '' } };
+    return {
+      ok: true,
+      config: { ...currentConfig, agentToken: currentConfig.agentToken ? '********' : '' },
+    };
   });
 
-  ipcMain.handle('gl:detect-browser', () =>
-    detectBrowserExecutable(currentConfig.browserPath, getResourcesDir())
-  );
+  ipcMain.handle('gl:detect-browser', (event) => {
+    assertIpcSender(event, 'gl:detect-browser');
+    return detectBrowserExecutable(currentConfig.browserPath, getResourcesDir());
+  });
 
-  ipcMain.handle('gl:select-browser-file', async () => {
-    const pick = await chooseBrowserExecutable(mainWindow);
+  ipcMain.handle('gl:select-browser-file', async (event) => {
+    assertIpcSender(event, 'gl:select-browser-file');
+    const pick = await chooseBrowserExecutable(getSafeParentWindow());
     if (!pick.canceled && pick.path) {
       currentConfig = saveDesktopConfig(dirs.userDataDir, {
         ...currentConfig,
@@ -488,23 +622,83 @@ function registerIpcHandlers(dirs) {
     return pick;
   });
 
-  ipcMain.handle('gl:open-user-data-dir', () => shell.openPath(dirs.userDataDir));
-  ipcMain.handle('gl:export-diagnostics', () => exportDiagnosticsWithDialog(mainWindow, dirs));
-  ipcMain.handle('gl:get-license-snapshot', () => licenseGuard.getSnapshot());
-  ipcMain.handle('gl:sync-license-now', () => licenseGuard.sendHeartbeat());
-  ipcMain.handle('gl:export-userscript', () => exportUserscriptWithDialog(mainWindow));
-  ipcMain.handle('gl:open-external-url', (_event, rawUrl) => {
-    const value = String(rawUrl || '').trim();
-    if (/^https?:\/\//i.test(value)) {
-      return shell.openExternal(value);
+  ipcMain.handle('gl:open-user-data-dir', (event) => {
+    assertIpcSender(event, 'gl:open-user-data-dir');
+    return shell.openPath(dirs.userDataDir);
+  });
+  ipcMain.handle('gl:export-diagnostics', (event) => {
+    assertIpcSender(event, 'gl:export-diagnostics');
+    return exportDiagnosticsWithDialog(getSafeParentWindow(), dirs);
+  });
+  ipcMain.handle('gl:get-license-snapshot', (event) => {
+    assertIpcSender(event, 'gl:get-license-snapshot');
+    return licenseGuard.getSnapshot();
+  });
+  ipcMain.handle('gl:sync-license-now', (event) => {
+    assertIpcSender(event, 'gl:sync-license-now');
+    return licenseGuard.sendHeartbeat();
+  });
+  ipcMain.handle('gl:export-userscript', (event) => {
+    assertIpcSender(event, 'gl:export-userscript');
+    return exportUserscriptWithDialog(getSafeParentWindow());
+  });
+  ipcMain.handle('gl:open-external-url', (event, rawUrl) => {
+    assertIpcSender(event, 'gl:open-external-url');
+    return safeOpenExternal(rawUrl);
+  });
+}
+
+function attachWindowGuards(win, label) {
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    void safeOpenExternal(url);
+    return { action: 'deny' };
+  });
+
+  win.webContents.on('will-navigate', (event, navUrl) => {
+    if (isAllowedNavigationUrl(navUrl)) return;
+    event.preventDefault();
+    writeLog(`[navigation-failed] ${label} 阻止跳转到非受信任地址: ${navUrl}`);
+    void safeOpenExternal(navUrl);
+  });
+
+  win.webContents.on('render-process-gone', (_event, details) => {
+    const detail = `reason=${details?.reason} exitCode=${details?.exitCode}\n${lastErrorStack}`;
+    lastErrorStack = detail;
+    writeLog(`[renderer-crashed] ${label} ${detail}`);
+    if (!win.isDestroyed()) {
+      if (!win.isVisible()) win.show();
+      win.loadURL(
+        buildFallbackErrorDataUrl(
+          '界面渲染进程异常退出',
+          '检测到渲染进程意外终止，已自动显示恢复页。',
+          detail
+        )
+      );
     }
-    return false;
+  });
+
+  win.on('unresponsive', () => {
+    writeLog(`[renderer-unresponsive] ${label} 窗口暂时无响应`);
+  });
+
+  win.on('closed', () => {
+    writeLog(`[window-closed] ${label}`);
+    if (mainWindow === win) {
+      mainWindow = null;
+    }
   });
 }
 
 function createMainWindow(port) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    return mainWindow;
+  }
+
   const iconCandidate = path.join(getResourcesDir(), 'icon.ico');
-  mainWindow = new BrowserWindow({
+  const win = new BrowserWindow({
     width: 1440,
     height: 920,
     minWidth: 1100,
@@ -520,22 +714,24 @@ function createMainWindow(port) {
       sandbox: true,
     },
   });
+  mainWindow = win;
+  writeLog(`[window-created] main port=${port}`);
 
   let shown = false;
   const ensureShown = () => {
-    if (!shown && mainWindow && !mainWindow.isDestroyed()) {
+    if (!shown && !win.isDestroyed()) {
       shown = true;
-      mainWindow.show();
+      win.show();
     }
   };
   const showFallbackTimer = setTimeout(ensureShown, 5000);
 
-  mainWindow.once('ready-to-show', () => {
+  win.once('ready-to-show', () => {
     clearTimeout(showFallbackTimer);
     ensureShown();
   });
 
-  mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+  win.webContents.on('console-message', (_event, level, message, line, sourceId) => {
     if (level >= 2) {
       const entry = `[renderer:${level}] ${message} (${sourceId}:${line})`;
       writeLog(entry);
@@ -543,14 +739,14 @@ function createMainWindow(port) {
     }
   });
 
-  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+  win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === -3) return;
     const detail = `URL: ${validatedURL}\n错误码: ${errorCode}\n说明: ${errorDescription}\n后端状态: ${backendExitInfo || '运行中'}\n健康检查: ${JSON.stringify(lastHealthCheck)}`;
     lastErrorStack = detail;
-    writeLog(`[renderer:did-fail-load] ${detail}`);
+    writeLog(`[navigation-failed] ${detail}`);
     ensureShown();
-    if (!validatedURL.startsWith('data:text/html')) {
-      mainWindow?.loadURL(
+    if (!validatedURL.startsWith('data:text/html') && !win.isDestroyed()) {
+      win.loadURL(
         buildFallbackErrorDataUrl(
           '页面加载失败（已阻止白屏）',
           '金狮TikTok采集系统界面未能正常加载，请重试或导出诊断日志排查。',
@@ -560,37 +756,16 @@ function createMainWindow(port) {
     }
   });
 
-  mainWindow.webContents.on('render-process-gone', (_event, details) => {
-    const detail = `reason=${details?.reason} exitCode=${details?.exitCode}\n${lastErrorStack}`;
-    lastErrorStack = detail;
-    writeLog(`[renderer:gone] ${detail}`);
-    ensureShown();
-    mainWindow?.loadURL(
-      buildFallbackErrorDataUrl(
-        '界面渲染进程异常退出',
-        '检测到渲染进程意外终止，已自动显示恢复页。',
-        detail
-      )
-    );
-  });
+  attachWindowGuards(win, 'main');
 
-  mainWindow.on('unresponsive', () => {
-    writeLog('[renderer:unresponsive] 窗口暂时无响应');
-  });
-
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) {
-      shell.openExternal(url);
-    }
-    return { action: 'deny' };
-  });
-
-  currentLoadUrl = `http://127.0.0.1:${port}`;
-  mainWindow.loadURL(currentLoadUrl);
-  mainWindow.on('closed', () => {
+  win.on('closed', () => {
     clearTimeout(showFallbackTimer);
-    mainWindow = null;
   });
+
+  const safePort = Number.isInteger(Number(port)) && Number(port) >= 1024 && Number(port) <= 65535 ? Number(port) : 3000;
+  currentLoadUrl = `http://127.0.0.1:${safePort}`;
+  win.loadURL(currentLoadUrl);
+  return win;
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -649,7 +824,7 @@ if (!gotSingleInstanceLock) {
       lastErrorStack = err instanceof Error ? err.stack || err.message : String(err);
       writeLog(`启动失败: ${lastErrorStack}`);
       const iconCandidate = path.join(getResourcesDir(), 'icon.ico');
-      mainWindow = new BrowserWindow({
+      const fallbackWin = new BrowserWindow({
         width: 900,
         height: 600,
         title: `${APP_TITLE} · 启动诊断`,
@@ -662,6 +837,9 @@ if (!gotSingleInstanceLock) {
           sandbox: true,
         },
       });
+      mainWindow = fallbackWin;
+      writeLog('[window-created] startup-diagnostics');
+      attachWindowGuards(fallbackWin, 'startup-diagnostics');
       const detail = [
         `错误: ${String(err)}`,
         `安装目录: ${getAppRootDir()}`,
@@ -671,7 +849,7 @@ if (!gotSingleInstanceLock) {
         `最后健康检查: ${JSON.stringify(lastHealthCheck)}`,
         `日志目录: ${dirs.logsDir}`,
       ].join('\n');
-      mainWindow.loadURL(
+      fallbackWin.loadURL(
         buildFallbackErrorDataUrl(
           '金狮采集系统启动失败',
           '本地后端服务未能成功启动，可能是端口被占用、数据库初始化异常或杀毒软件拦截。',
@@ -679,6 +857,18 @@ if (!gotSingleInstanceLock) {
         )
       );
     }
+  });
+
+  process.on('uncaughtException', (err) => {
+    const stack = err instanceof Error ? err.stack || err.message : String(err);
+    lastErrorStack = redactSensitive(stack).slice(0, 4000);
+    writeLog(`[main:uncaughtException] ${lastErrorStack}`);
+  });
+
+  process.on('unhandledRejection', (reason) => {
+    const stack = reason instanceof Error ? reason.stack || reason.message : String(reason);
+    lastErrorStack = redactSensitive(stack).slice(0, 4000);
+    writeLog(`[main:unhandledRejection] ${lastErrorStack}`);
   });
 
   app.on('before-quit', () => {
