@@ -1165,6 +1165,20 @@ async function startServer() {
     res.json({ edition: APP_EDITION });
   });
 
+  app.get('/api/health', (_req: Request, res: Response) => {
+    const indexPath = path.join(APP_ROOT_DIR, 'dist', 'index.html');
+    const distReady = fs.existsSync(indexPath);
+    const dbReady = APP_EDITION !== 'master' || Boolean(dispatchDb);
+    res.status(distReady || process.env.NODE_ENV !== 'production' ? 200 : 500).json({
+      ok: true,
+      edition: APP_EDITION,
+      distReady,
+      dbReady,
+      uptimeSec: Math.round(process.uptime()),
+      serverTimeMs: Date.now(),
+    });
+  });
+
   app.get('/api/network/staff-links', (req: Request, res: Response) => {
     const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
       .split(',')[0]
@@ -3219,10 +3233,20 @@ async function startServer() {
     }
   }
   if (!viteAttached) {
+    const indexHtmlPath = path.join(distPath, 'index.html');
     app.use(express.static(distPath));
     app.get('*', (_req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-store');
-      res.sendFile(path.join(distPath, 'index.html'));
+      if (!fs.existsSync(indexHtmlPath)) {
+        res
+          .status(500)
+          .type('html')
+          .send(
+            `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>前端资源缺失</title></head><body style="font-family:sans-serif;padding:32px;background:#0f172a;color:#f8fafc;"><h2>金狮TikTok采集系统 · 页面资源缺失</h2><p>未在安装目录找到 dist/index.html：<code>${indexHtmlPath}</code></p><p>请重新安装最新版安装包或导出诊断日志排查。</p></body></html>`
+          );
+        return;
+      }
+      res.sendFile(indexHtmlPath);
     });
   }
 

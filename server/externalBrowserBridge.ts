@@ -292,6 +292,284 @@ export function buildExternalBrowserBridgeScript(serverOrigin: string): string {
     lastError: '',
   };
 
+  // ==================== TikLeap 全榜单自动遍历配置与状态机 ====================
+  const TIKLEAP_TRAVERSAL_CONFIG = {
+    leagues: [
+      'A1', 'A2', 'A3',
+      'B5', 'B4', 'B3', 'B2', 'B1',
+      'C5', 'C4', 'C3', 'C2', 'C1',
+      'D5', 'D4', 'D3', 'D2', 'D1',
+    ],
+    tabSelectors: 'button, a, [role="tab"], [class*="league" i], [class*="rank" i] span, [class*="tab" i]',
+    prevArrowSelectors: 'button[aria-label*="prev" i], button[aria-label*="left" i], button[class*="prev" i], button[class*="left" i], [role="button"]',
+    nextArrowSelectors: 'button[aria-label*="next" i], button[aria-label*="right" i], button[class*="next" i], button[class*="right" i], [role="button"]',
+    leagueRenderTimeoutMs: 8000,
+    maxScrollRoundsPerLeague: 4,
+    maxArrowClicksPerLeague: 12,
+    scrollWaitMs: 950,
+    betweenLeagueMinMs: 700,
+    betweenLeagueMaxMs: 1300,
+  };
+
+  const tikleapState = {
+    running: false,
+    paused: false,
+    currentLeague: '',
+    currentIndex: 0,
+    completedLeagues: [],
+    failedLeagues: [],
+    leagueStats: {},
+    dedupMap: new Map(),
+    lastLog: '',
+  };
+
+  function tlLog(msg, level) {
+    tikleapState.lastLog = msg;
+    const prefix = '[金狮TikLeap全榜遍历] ';
+    if (level === 'warn') console.warn(prefix + msg);
+    else if (level === 'error') console.error(prefix + msg);
+    else console.log(prefix + msg);
+    state.lastStatus = msg;
+  }
+
+  function tlSleep(ms) {
+    return new Promise((r) => setTimeout(r, ms));
+  }
+
+  function findLeagueElement(code) {
+    const targetUpper = String(code || '').toUpperCase();
+    const candidates = Array.from(document.querySelectorAll(TIKLEAP_TRAVERSAL_CONFIG.tabSelectors));
+    for (const el of candidates) {
+      if (el.closest && el.closest('#gl-external-bridge-badge')) continue;
+      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      if (!rect || rect.width === 0 || rect.height === 0) continue;
+      const txt = (el.textContent || '').replace(/\\s+/g, ' ').trim().toUpperCase();
+      if (txt === targetUpper || new RegExp('(?:^|[^A-Z0-9])' + targetUpper + '(?:$|[^A-Z0-9])').test(txt)) {
+        if (txt.length <= 16) return el;
+      }
+    }
+    return null;
+  }
+
+  function clickCarouselArrow(dir) {
+    const isNext = dir === 'next';
+    const glyphRegex = isNext ? /^[›>→»]$/ : /^[‹<←«]$/;
+    const selector = isNext ? TIKLEAP_TRAVERSAL_CONFIG.nextArrowSelectors : TIKLEAP_TRAVERSAL_CONFIG.prevArrowSelectors;
+    const els = Array.from(document.querySelectorAll(selector));
+    for (const el of els) {
+      if (el.closest && el.closest('#gl-external-bridge-badge')) continue;
+      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      if (!rect || rect.width === 0 || rect.height === 0) continue;
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+      const txt = (el.textContent || '').trim();
+      const aria = (el.getAttribute('aria-label') || el.getAttribute('title') || '').toLowerCase();
+      const cls = String(el.className || '').toLowerCase();
+      if (
+        glyphRegex.test(txt) ||
+        (isNext && (aria.includes('next') || aria.includes('right') || cls.includes('next'))) ||
+        (!isNext && (aria.includes('prev') || aria.includes('left') || cls.includes('prev')))
+      ) {
+        try {
+          el.click();
+          return true;
+        } catch {}
+      }
+    }
+    return false;
+  }
+
+  async function revealAndSelectLeague(code) {
+    let el = findLeagueElement(code);
+    if (!el) {
+      for (let i = 0; i < TIKLEAP_TRAVERSAL_CONFIG.maxArrowClicksPerLeague; i++) {
+        if (!tikleapState.running) return false;
+        const clicked = clickCarouselArrow('next');
+        if (!clicked) break;
+        await tlSleep(380);
+        el = findLeagueElement(code);
+        if (el) break;
+      }
+    }
+    if (!el) {
+      for (let i = 0; i < TIKLEAP_TRAVERSAL_CONFIG.maxArrowClicksPerLeague; i++) {
+        if (!tikleapState.running) return false;
+        const clicked = clickCarouselArrow('prev');
+        if (!clicked) break;
+        await tlSleep(380);
+        el = findLeagueElement(code);
+        if (el) break;
+      }
+    }
+    if (!el) return false;
+    try {
+      el.scrollIntoView({ behavior: 'auto', inline: 'center', block: 'nearest' });
+    } catch {}
+    await tlSleep(150);
+    el.click();
+    return true;
+  }
+
+  function mergeTikLeapDedup(items, leagueCode) {
+    let newlyAdded = 0;
+    const tag = leagueCode ? 'TikLeap · ' + leagueCode : 'TikLeap 今日榜';
+    for (const item of items) {
+      if (!item || !item.displayId) continue;
+      const key = item.displayId.toLowerCase();
+      const diamonds = Number(item.todayDiamonds || item.coins || 0);
+      const prev = tikleapState.dedupMap.get(key);
+      if (!prev) {
+        const merged = { ...item, coins: Math.max(diamonds, 0), todayDiamonds: Math.max(diamonds, 0), source: item.source || tag };
+        tikleapState.dedupMap.set(key, merged);
+        newlyAdded++;
+      } else {
+        const bestDiamonds = Math.max(prev.todayDiamonds || 0, diamonds);
+        prev.todayDiamonds = bestDiamonds;
+        prev.coins = Math.max(prev.coins || 0, bestDiamonds);
+        prev.todayEarnings = Math.max(prev.todayEarnings || 0, Number(item.todayEarnings || 0));
+        prev.todayRevenue = Math.max(prev.todayRevenue || 0, Number(item.todayRevenue || 0));
+        if (!prev.source && item.source) prev.source = item.source;
+      }
+    }
+    return newlyAdded;
+  }
+
+  async function waitForTikLeapRender(leagueCode) {
+    const start = Date.now();
+    while (Date.now() - start < TIKLEAP_TRAVERSAL_CONFIG.leagueRenderTimeoutMs) {
+      if (!tikleapState.running) return false;
+      const probe = new Map();
+      extractTikLeapRows(probe);
+      if (probe.size > 0) return true;
+      await tlSleep(400);
+    }
+    tlLog('榜单 ' + leagueCode + ' 等待渲染超时，将尝试直接提取当前 DOM', 'warn');
+    return true;
+  }
+
+  async function waitWhileTikLeapPaused() {
+    while (tikleapState.running && tikleapState.paused) {
+      await tlSleep(350);
+    }
+  }
+
+  async function startTikLeapAllLeagues() {
+    if (!isTikLeap) return;
+    if (tikleapState.running) {
+      tikleapState.paused = false;
+      tlLog('已恢复遍历榜单 ' + (tikleapState.currentLeague || ''));
+      renderBadge();
+      return;
+    }
+    tikleapState.running = true;
+    tikleapState.paused = false;
+    tikleapState.currentIndex = 0;
+    tikleapState.completedLeagues = [];
+    tikleapState.failedLeagues = [];
+    tikleapState.leagueStats = {};
+    tlLog('开始自动遍历全部 18 个榜单 (A1~A3, B5~B1, C5~C1, D5~D1)...');
+    renderBadge();
+
+    try {
+      for (let idx = 0; idx < TIKLEAP_TRAVERSAL_CONFIG.leagues.length; idx++) {
+        if (!tikleapState.running || state.queueFrozen) break;
+        await waitWhileTikLeapPaused();
+        if (!tikleapState.running) break;
+
+        const league = TIKLEAP_TRAVERSAL_CONFIG.leagues[idx];
+        tikleapState.currentIndex = idx + 1;
+        tikleapState.currentLeague = league;
+        tlLog('[' + (idx + 1) + '/' + TIKLEAP_TRAVERSAL_CONFIG.leagues.length + '] 正在切换榜单 ' + league + ' ...');
+        renderBadge();
+
+        try {
+          const selected = await revealAndSelectLeague(league);
+          if (!selected) {
+            tikleapState.failedLeagues.push(league);
+            tlLog('未找到榜单按钮 ' + league + '，已跳过并继续下一榜单', 'warn');
+            renderBadge();
+            continue;
+          }
+
+          await tlSleep(650);
+          await waitForTikLeapRender(league);
+
+          const leagueFound = new Map();
+          for (let sRound = 0; sRound < TIKLEAP_TRAVERSAL_CONFIG.maxScrollRoundsPerLeague; sRound++) {
+            if (!tikleapState.running || state.queueFrozen) break;
+            await waitWhileTikLeapPaused();
+            extractTikLeapRows(leagueFound);
+            try {
+              window.scrollBy(0, Math.max(500, Math.floor(window.innerHeight * 0.85)));
+            } catch {}
+            await tlSleep(TIKLEAP_TRAVERSAL_CONFIG.scrollWaitMs);
+          }
+          extractTikLeapRows(leagueFound);
+          try {
+            window.scrollTo(0, 0);
+          } catch {}
+
+          const rows = Array.from(leagueFound.values()).map((r) => ({
+            ...r,
+            source: 'TikLeap · ' + league,
+          }));
+          const newlyAdded = mergeTikLeapDedup(rows, league);
+          tikleapState.leagueStats[league] = { total: rows.length, newlyAdded };
+          tikleapState.completedLeagues.push(league);
+          if (rows.length > 0) {
+            flushLiveItems(rows);
+          }
+          tlLog('完成榜单 ' + league + '：提取 ' + rows.length + ' 条（新增去重 ' + newlyAdded + '，累计 ' + tikleapState.dedupMap.size + '）');
+          renderBadge();
+        } catch (err) {
+          tikleapState.failedLeagues.push(league);
+          tlLog('榜单 ' + league + ' 抓取异常，已跳过：' + (err && err.message ? err.message : String(err)), 'error');
+          renderBadge();
+        }
+
+        const waitMs =
+          TIKLEAP_TRAVERSAL_CONFIG.betweenLeagueMinMs +
+          Math.floor(Math.random() * (TIKLEAP_TRAVERSAL_CONFIG.betweenLeagueMaxMs - TIKLEAP_TRAVERSAL_CONFIG.betweenLeagueMinMs));
+        await tlSleep(waitMs);
+      }
+
+      if (tikleapState.running) {
+        tlLog(
+          '全榜遍历完成：成功 ' +
+            tikleapState.completedLeagues.length +
+            '/18，跳过 ' +
+            tikleapState.failedLeagues.length +
+            '，去重累计 ' +
+            tikleapState.dedupMap.size +
+            ' 人'
+        );
+      }
+    } finally {
+      tikleapState.running = false;
+      tikleapState.paused = false;
+      tikleapState.currentLeague = '';
+      renderBadge();
+    }
+  }
+
+  function toggleTikLeapPause() {
+    if (!tikleapState.running) return;
+    tikleapState.paused = !tikleapState.paused;
+    tlLog(tikleapState.paused ? '已暂停遍历（当前榜单 ' + tikleapState.currentLeague + '）' : '已继续遍历榜单 ' + tikleapState.currentLeague);
+    renderBadge();
+  }
+
+  pageWin.startTikLeapAllLeagues = startTikLeapAllLeagues;
+  pageWin.pauseTikLeapAllLeagues = () => {
+    tikleapState.paused = true;
+    renderBadge();
+  };
+  pageWin.stopTikLeapAllLeagues = () => {
+    tikleapState.running = false;
+    tikleapState.paused = false;
+    tlLog('已手动停止全榜遍历');
+    renderBadge();
+  };
+
   // -------------------- 子后台付费授权校验（配置 gl_tenant_agent_token 时强制启用） --------------------
   function getTenantAgentToken() {
     try {
@@ -1125,7 +1403,9 @@ export function buildExternalBrowserBridgeScript(serverOrigin: string): string {
           todayEarnings: Math.max(todayEarnings, (prev && prev.todayEarnings) || 0),
           todayRevenue: Math.max(todayRevenue, (prev && prev.todayRevenue) || 0),
           country: (prev && prev.country) || '',
-          source: 'TikLeap 今日榜',
+          source: tikleapState.currentLeague
+            ? 'TikLeap · ' + tikleapState.currentLeague
+            : 'TikLeap 今日榜',
         });
       });
     });
@@ -1167,7 +1447,9 @@ export function buildExternalBrowserBridgeScript(serverOrigin: string): string {
         todayEarnings: Math.max(parsedDollars[0] || 0, (prev && prev.todayEarnings) || 0),
         todayRevenue: Math.max(parsedDollars[1] || 0, (prev && prev.todayRevenue) || 0),
         country: (prev && prev.country) || '',
-        source: 'TikLeap 今日榜',
+        source: tikleapState.currentLeague
+          ? 'TikLeap · ' + tikleapState.currentLeague
+          : 'TikLeap 今日榜',
       });
     });
   }
@@ -2276,6 +2558,12 @@ export function buildExternalBrowserBridgeScript(serverOrigin: string): string {
             (autoState.pausedForCaptcha ? '人工已处理·继续' : '恢复自动邀请') +
             '</button>'
           : '<button id="gl-btn-stop" style="flex:1;background:#dc2626;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">终止 (stopAutoInvite)</button>')
+      : isTikLeap
+      ? (tikleapState.running
+          ? '<button id="gl-btn-tl-pause" style="flex:1;background:#0284c7;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">' +
+            (tikleapState.paused ? '继续遍历' : '暂停遍历') +
+            '</button><button id="gl-btn-tl-stop" style="background:#dc2626;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">停止</button>'
+          : '<button id="gl-btn-tl-all" style="flex:1;background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">全榜遍历(18)</button><button id="gl-btn-sync" style="background:#334155;color:#f8fafc;border:0;padding:4px 8px;font-size:11px;cursor:pointer;">抓当前页</button>')
       : '<button id="gl-btn-sync" style="flex:1;background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">抓取当前页面</button>';
 
     badgeEl.innerHTML =
@@ -2286,6 +2574,16 @@ export function buildExternalBrowserBridgeScript(serverOrigin: string): string {
       '<div style="font-size:11px;color:#cbd5e1;">' + modeLabel + ' · ' + state.channelMode + '</div>' +
       (isBackstage
         ? '<div style="font-size:11px;color:#f6e090;">阶段: ' + autoState.phase + ' · 批次 ' + autoState.loopCount + '</div>'
+        : isTikLeap
+        ? '<div style="font-size:11px;color:#f6e090;">榜单: ' +
+          (tikleapState.currentLeague || '待启动') +
+          ' · 完成 ' +
+          tikleapState.completedLeagues.length +
+          '/18 · 跳过 ' +
+          tikleapState.failedLeagues.length +
+          ' · 去重 ' +
+          tikleapState.dedupMap.size +
+          '</div>'
         : '') +
       '<div style="font-size:11px;color:#94a3b8;">出口: ' + geoText + '</div>' +
       '<div style="font-size:11px;color:' + (state.lastError ? '#fca5a5' : '#e2e8f0') + ';line-height:1.35;">' + state.lastStatus + '</div>' +
@@ -2301,6 +2599,18 @@ export function buildExternalBrowserBridgeScript(serverOrigin: string): string {
     const syncBtn = badgeEl.querySelector('#gl-btn-sync');
     if (syncBtn) {
       syncBtn.onclick = () => scanTikTokDom();
+    }
+    const tlAllBtn = badgeEl.querySelector('#gl-btn-tl-all');
+    if (tlAllBtn) {
+      tlAllBtn.onclick = () => { void startTikLeapAllLeagues(); };
+    }
+    const tlPauseBtn = badgeEl.querySelector('#gl-btn-tl-pause');
+    if (tlPauseBtn) {
+      tlPauseBtn.onclick = () => toggleTikLeapPause();
+    }
+    const tlStopBtn = badgeEl.querySelector('#gl-btn-tl-stop');
+    if (tlStopBtn) {
+      tlStopBtn.onclick = () => pageWin.stopTikLeapAllLeagues();
     }
     const stopBtn = badgeEl.querySelector('#gl-btn-stop');
     if (stopBtn) {

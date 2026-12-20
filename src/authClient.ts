@@ -2,6 +2,7 @@ import type { DispatchStatusCode, DispatchActionType } from './dispatchTypes';
 
 export const ADMIN_TOKEN_KEY = 'xj_admin_auth_token_v1';
 export const STAFF_TOKEN_KEY = 'xj_staff_auth_token_v1';
+export const TENANT_TOKEN_KEY = 'xj_tenant_auth_token_v1';
 export const SAVED_ADMIN_LOGINS_KEY = 'xj_saved_admin_logins_v1';
 export const SAVED_STAFF_LOGINS_KEY = 'xj_saved_staff_logins_v1';
 
@@ -9,7 +10,7 @@ export interface SavedLoginProfile {
   username: string;
   password: string;
   displayName?: string;
-  role: 'admin' | 'staff';
+  role: 'admin' | 'staff' | 'tenant';
   lastUsedAtMs: number;
 }
 
@@ -67,6 +68,12 @@ export function saveAdminLoginProfile(
   return upsertSavedLogin(SAVED_ADMIN_LOGINS_KEY, { ...profile, role: 'admin' });
 }
 
+export function saveUnifiedLoginProfile(
+  profile: Omit<SavedLoginProfile, 'lastUsedAtMs'>
+): SavedLoginProfile[] {
+  return upsertSavedLogin(SAVED_ADMIN_LOGINS_KEY, profile);
+}
+
 export function getSavedStaffLogins(): SavedLoginProfile[] {
   return readSavedLogins(SAVED_STAFF_LOGINS_KEY);
 }
@@ -120,11 +127,46 @@ export function setStaffToken(token: string): void {
 let inMemoryTenantToken = '';
 
 export function getTenantToken(): string {
-  return inMemoryTenantToken;
+  if (inMemoryTenantToken) return inMemoryTenantToken;
+  try {
+    const stored = localStorage.getItem(TENANT_TOKEN_KEY) || '';
+    inMemoryTenantToken = stored;
+    return stored;
+  } catch {
+    return inMemoryTenantToken;
+  }
 }
 
 export function setTenantToken(token: string): void {
   inMemoryTenantToken = token || '';
+  try {
+    if (token) {
+      localStorage.setItem(TENANT_TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(TENANT_TOKEN_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function tenantApiFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit
+): Promise<Response> {
+  const nativeFetch = globalThis.fetch.bind(globalThis);
+  const headers = new Headers(
+    init?.headers || (input instanceof Request ? input.headers : undefined)
+  );
+  const tenantToken = getTenantToken();
+  if (tenantToken && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${tenantToken}`);
+  }
+  const res = await nativeFetch(input, { ...init, headers });
+  if (res.status === 401 && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('xj-tenant-unauthorized'));
+  }
+  return res;
 }
 
 /**

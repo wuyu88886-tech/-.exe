@@ -21,6 +21,11 @@ let logStream = null;
 let currentConfig = null;
 let licenseGuard = null;
 let isQuitting = false;
+let lastHealthCheck = { ok: false, checkedAt: null, status: null, detail: '尚未执行健康检查' };
+let lastErrorStack = '';
+let backendExitInfo = '';
+let currentLoadUrl = '';
+let logFilePath = '';
 
 function getAppRootDir() {
   return path.resolve(__dirname, '..');
@@ -45,8 +50,8 @@ function getWritableDirs() {
 
 function initLogger(logsDir) {
   const dateTag = new Date().toISOString().slice(0, 10);
-  const logFile = path.join(logsDir, `desktop-${dateTag}.log`);
-  logStream = fs.createWriteStream(logFile, { flags: 'a' });
+  logFilePath = path.join(logsDir, `desktop-${dateTag}.log`);
+  logStream = fs.createWriteStream(logFilePath, { flags: 'a' });
   writeLog(`=== 启动 ${APP_TITLE} v${APP_VERSION} ===`);
   writeLog(`平台: ${process.platform} ${process.arch} | 数据目录: ${path.dirname(logsDir)}`);
 }
@@ -59,26 +64,134 @@ function writeLog(message) {
   process.stdout.write(line);
 }
 
+function buildFallbackErrorDataUrl(title, message, detail) {
+  const esc = (s) =>
+    String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>${esc(title)}</title>
+<style>
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif;padding:24px;box-sizing:border-box;}
+  .card{max-width:640px;width:100%;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:28px;box-shadow:0 20px 50px rgba(0,0,0,.45);}
+  h1{margin:0 0 10px;font-size:20px;color:#fbbf24;}
+  p{margin:0 0 12px;font-size:13px;line-height:1.6;color:#e2e8f0;}
+  pre{background:#0b1120;border:1px solid #334155;border-radius:10px;padding:12px;font-size:12px;color:#94a3b8;white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto;margin:0 0 18px;}
+  .actions{display:flex;gap:10px;flex-wrap:wrap;}
+  button{border:0;border-radius:8px;padding:9px 16px;font-size:13px;font-weight:600;cursor:pointer;}
+  .primary{background:#fbbf24;color:#0f172a;}
+  .secondary{background:#334155;color:#f8fafc;}
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>${esc(title)}</h1>
+    <p>${esc(message)}</p>
+    <pre>${esc(detail)}</pre>
+    <div class="actions">
+      <button class="primary" onclick="location.href='${esc(currentLoadUrl || 'http://127.0.0.1:3000')}'">重试加载界面</button>
+      <button class="secondary" onclick="window.glDesktop && window.glDesktop.openUserDataDir && window.glDesktop.openUserDataDir()">打开日志目录</button>
+      <button class="secondary" onclick="window.glDesktop && window.glDesktop.exportDiagnostics && window.glDesktop.exportDiagnostics()">导出诊断日志</button>
+    </div>
+    <p style="margin-top:14px;font-size:12px;color:#94a3b8;">也可通过顶部菜单「帮助 → 导出诊断日志」或「帮助 → 打开开发者工具」进一步排查。</p>
+  </div>
+</body>
+</html>`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+}
+
+async function exportDiagnosticsWithDialog(parentWindow, dirs) {
+  const payload = {
+    appTitle: APP_TITLE,
+    version: APP_VERSION,
+    exportedAt: new Date().toISOString(),
+    platform: `${process.platform} ${process.arch}`,
+    electronVersion: process.versions.electron,
+    nodeVersion: process.versions.node,
+    installDir: getAppRootDir(),
+    resourcesDir: getResourcesDir(),
+    userDataDir: dirs?.userDataDir || app.getPath('userData'),
+    logsDir: dirs?.logsDir || '',
+    logFilePath,
+    frontendUrl: currentLoadUrl,
+    backendPort: currentConfig?.port || null,
+    backendRunning: Boolean(serverProc && !serverProc.killed),
+    backendExitInfo,
+    lastHealthCheck,
+    lastErrorStack,
+    distIndexExists: fs.existsSync(path.join(getAppRootDir(), 'dist', 'index.html')),
+    serverBundleExists: fs.existsSync(path.join(getAppRootDir(), 'dist-server', 'server.mjs')),
+    recentLogTail: '',
+  };
+  if (logFilePath && fs.existsSync(logFilePath)) {
+    try {
+      const content = fs.readFileSync(logFilePath, 'utf8');
+      payload.recentLogTail = content.slice(-24000);
+    } catch (e) {
+      payload.recentLogTail = `读取日志失败: ${String(e)}`;
+    }
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const res = await dialog.showSaveDialog(parentWindow || undefined, {
+    title: '导出诊断日志',
+    defaultPath: `goldenlion-diagnostics-${stamp}.json`,
+    filters: [{ name: 'JSON 诊断报告 (*.json)', extensions: ['json'] }],
+  });
+  if (res.canceled || !res.filePath) {
+    return { ok: false, canceled: true };
+  }
+  fs.writeFileSync(res.filePath, JSON.stringify(payload, null, 2), 'utf8');
+  return { ok: true, path: res.filePath };
+}
+
 function waitForServerReady(port, timeoutMs = 25000) {
   const start = Date.now();
   return new Promise((resolve, reject) => {
-    const ping = () => {
+    const checkPath = (probePath, onFail) => {
       const req = http.get(
-        { host: '127.0.0.1', port, path: '/api/edition', timeout: 2000 },
+        { host: '127.0.0.1', port, path: probePath, timeout: 2000 },
         (res) => {
-          res.resume();
-          if (res.statusCode && res.statusCode < 500) {
-            resolve(true);
-          } else {
-            retry();
-          }
+          let body = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk) => {
+            if (body.length < 2000) body += chunk;
+          });
+          res.on('end', () => {
+            lastHealthCheck = {
+              ok: Boolean(res.statusCode && res.statusCode < 500),
+              checkedAt: new Date().toISOString(),
+              status: res.statusCode,
+              detail: `${probePath} -> ${res.statusCode} ${body.slice(0, 300)}`,
+            };
+            if (res.statusCode && res.statusCode < 500) {
+              resolve(true);
+            } else {
+              onFail();
+            }
+          });
         }
       );
-      req.on('error', retry);
+      req.on('error', (err) => {
+        lastHealthCheck = {
+          ok: false,
+          checkedAt: new Date().toISOString(),
+          status: null,
+          detail: `${probePath} -> ${String(err)}`,
+        };
+        onFail();
+      });
       req.on('timeout', () => {
         req.destroy();
-        retry();
+        onFail();
       });
+    };
+
+    const ping = () => {
+      checkPath('/api/health', () => checkPath('/api/edition', retry));
     };
 
     const retry = () => {
@@ -142,7 +255,8 @@ function startBackendServer(dirs, cfg, detectedBrowser) {
     writeLog(`[backend:err] ${String(chunk).trimEnd()}`);
   });
   serverProc.on('exit', (code, signal) => {
-    writeLog(`[backend] 已退出 code=${code} signal=${signal}`);
+    backendExitInfo = `code=${code} signal=${signal} at ${new Date().toISOString()}`;
+    writeLog(`[backend] 已退出 ${backendExitInfo}`);
     serverProc = null;
   });
 }
@@ -308,6 +422,10 @@ function buildAppMenu(dirs) {
           click: () => mainWindow?.webContents.openDevTools({ mode: 'detach' }),
         },
         {
+          label: '导出诊断日志...',
+          click: () => exportDiagnosticsWithDialog(mainWindow, dirs),
+        },
+        {
           label: '查看中文安装说明',
           click: () => {
             const docPath = path.join(getResourcesDir(), 'WINDOWS_INSTALLER_GUIDE.md');
@@ -371,6 +489,7 @@ function registerIpcHandlers(dirs) {
   });
 
   ipcMain.handle('gl:open-user-data-dir', () => shell.openPath(dirs.userDataDir));
+  ipcMain.handle('gl:export-diagnostics', () => exportDiagnosticsWithDialog(mainWindow, dirs));
   ipcMain.handle('gl:get-license-snapshot', () => licenseGuard.getSnapshot());
   ipcMain.handle('gl:sync-license-now', () => licenseGuard.sendHeartbeat());
   ipcMain.handle('gl:export-userscript', () => exportUserscriptWithDialog(mainWindow));
@@ -402,8 +521,61 @@ function createMainWindow(port) {
     },
   });
 
+  let shown = false;
+  const ensureShown = () => {
+    if (!shown && mainWindow && !mainWindow.isDestroyed()) {
+      shown = true;
+      mainWindow.show();
+    }
+  };
+  const showFallbackTimer = setTimeout(ensureShown, 5000);
+
   mainWindow.once('ready-to-show', () => {
-    mainWindow?.show();
+    clearTimeout(showFallbackTimer);
+    ensureShown();
+  });
+
+  mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    if (level >= 2) {
+      const entry = `[renderer:${level}] ${message} (${sourceId}:${line})`;
+      writeLog(entry);
+      if (level >= 3) lastErrorStack = `${entry}\n${lastErrorStack}`.slice(0, 4000);
+    }
+  });
+
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return;
+    const detail = `URL: ${validatedURL}\n错误码: ${errorCode}\n说明: ${errorDescription}\n后端状态: ${backendExitInfo || '运行中'}\n健康检查: ${JSON.stringify(lastHealthCheck)}`;
+    lastErrorStack = detail;
+    writeLog(`[renderer:did-fail-load] ${detail}`);
+    ensureShown();
+    if (!validatedURL.startsWith('data:text/html')) {
+      mainWindow?.loadURL(
+        buildFallbackErrorDataUrl(
+          '页面加载失败（已阻止白屏）',
+          '金狮TikTok采集系统界面未能正常加载，请重试或导出诊断日志排查。',
+          detail
+        )
+      );
+    }
+  });
+
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    const detail = `reason=${details?.reason} exitCode=${details?.exitCode}\n${lastErrorStack}`;
+    lastErrorStack = detail;
+    writeLog(`[renderer:gone] ${detail}`);
+    ensureShown();
+    mainWindow?.loadURL(
+      buildFallbackErrorDataUrl(
+        '界面渲染进程异常退出',
+        '检测到渲染进程意外终止，已自动显示恢复页。',
+        detail
+      )
+    );
+  });
+
+  mainWindow.on('unresponsive', () => {
+    writeLog('[renderer:unresponsive] 窗口暂时无响应');
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -413,8 +585,10 @@ function createMainWindow(port) {
     return { action: 'deny' };
   });
 
-  mainWindow.loadURL(`http://127.0.0.1:${port}`);
+  currentLoadUrl = `http://127.0.0.1:${port}`;
+  mainWindow.loadURL(currentLoadUrl);
   mainWindow.on('closed', () => {
+    clearTimeout(showFallbackTimer);
     mainWindow = null;
   });
 }
@@ -472,13 +646,38 @@ if (!gotSingleInstanceLock) {
       createMainWindow(currentConfig.port);
       licenseGuard.start(45000);
     } catch (err) {
-      writeLog(`启动失败: ${String(err)}`);
-      dialog.showErrorBox(
-        '金狮采集系统启动失败',
-        `${String(err)}\n\n请检查端口 ${currentConfig.port} 是否被占用，或打开日志目录查看详情：\n${dirs.logsDir}`
+      lastErrorStack = err instanceof Error ? err.stack || err.message : String(err);
+      writeLog(`启动失败: ${lastErrorStack}`);
+      const iconCandidate = path.join(getResourcesDir(), 'icon.ico');
+      mainWindow = new BrowserWindow({
+        width: 900,
+        height: 600,
+        title: `${APP_TITLE} · 启动诊断`,
+        backgroundColor: '#0f172a',
+        ...(fs.existsSync(iconCandidate) ? { icon: iconCandidate } : {}),
+        webPreferences: {
+          preload: path.join(__dirname, 'preload.cjs'),
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      });
+      const detail = [
+        `错误: ${String(err)}`,
+        `安装目录: ${getAppRootDir()}`,
+        `资源目录: ${getResourcesDir()}`,
+        `端口: ${currentConfig.port}`,
+        `后端退出信息: ${backendExitInfo || '未退出'}`,
+        `最后健康检查: ${JSON.stringify(lastHealthCheck)}`,
+        `日志目录: ${dirs.logsDir}`,
+      ].join('\n');
+      mainWindow.loadURL(
+        buildFallbackErrorDataUrl(
+          '金狮采集系统启动失败',
+          '本地后端服务未能成功启动，可能是端口被占用、数据库初始化异常或杀毒软件拦截。',
+          detail
+        )
       );
-      shell.openPath(dirs.logsDir);
-      app.quit();
     }
   });
 

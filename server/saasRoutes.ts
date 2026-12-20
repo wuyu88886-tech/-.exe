@@ -844,6 +844,384 @@ export function createSaasRouter(options: {
   router.post('/tenant/notifications/:id/read', requireTenantAuth, handleNotificationRead);
   router.post('/notifications/:id/read', requireTenantAuth, handleNotificationRead);
 
+  // ==================== 二B、子后台租户隔离业务接口（采集/筛选/分配/员工/日志） ====================
+  // 所有接口强制通过 requireTenantAuth 获取 t.id，绝不采信前端传入的任何 tenantId
+
+  const buildTenantOperator = (t: SaasTenantSummary): AuthUser => ({
+    id: 0,
+    username: `tenant:${t.username}`,
+    displayName: (t.displayName || t.tenantName || t.username).trim(),
+    role: 'admin',
+    isActive: t.status === 'ACTIVE',
+  });
+
+  router.get('/tenant/dispatch/overview', requireTenantAuth, (req: Request, res: Response) => {
+    const t = (req as TenantReq).tenant!;
+    res.json({
+      overview: dispatchDb.getOverviewSummary(t.id),
+      performance: dispatchDb.getPerformanceLeaderboard(t.id),
+      employees: dispatchDb.listEmployeesWithStats(t.id),
+    });
+  });
+
+  router.get('/tenant/dispatch/employees', requireTenantAuth, (req: Request, res: Response) => {
+    const t = (req as TenantReq).tenant!;
+    res.json({
+      employees: dispatchDb.listEmployeesWithStats(t.id),
+    });
+  });
+
+  router.post('/tenant/dispatch/employees', requireTenantAuth, (req: Request, res: Response) => {
+    try {
+      const t = (req as TenantReq).tenant!;
+      const username = String(req.body?.username || '');
+      const displayName = String(req.body?.displayName || '');
+      const password = String(req.body?.password || '');
+      const employee = dispatchDb.createEmployee({
+        username,
+        displayName,
+        password,
+        tenantId: t.id,
+      });
+      res.json({
+        employee,
+        employees: dispatchDb.listEmployeesWithStats(t.id),
+        overview: dispatchDb.getOverviewSummary(t.id),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : '新增员工失败',
+      });
+    }
+  });
+
+  router.patch(
+    '/tenant/dispatch/employees/:id/status',
+    requireTenantAuth,
+    (req: Request, res: Response) => {
+      try {
+        const t = (req as TenantReq).tenant!;
+        const employeeId = Number(req.params.id);
+        const isActive = Boolean(req.body?.isActive);
+        dispatchDb.setEmployeeActive(employeeId, isActive, t.id);
+        res.json({
+          employees: dispatchDb.listEmployeesWithStats(t.id),
+          overview: dispatchDb.getOverviewSummary(t.id),
+          performance: dispatchDb.getPerformanceLeaderboard(t.id),
+        });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : '更新员工状态失败',
+        });
+      }
+    }
+  );
+
+  router.post(
+    '/tenant/dispatch/employees/:id/reset-password',
+    requireTenantAuth,
+    (req: Request, res: Response) => {
+      try {
+        const t = (req as TenantReq).tenant!;
+        const employeeId = Number(req.params.id);
+        const newPassword = String(req.body?.newPassword || '');
+        dispatchDb.resetEmployeePassword(employeeId, newPassword, t.id);
+        res.json({ ok: true });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : '重置密码失败',
+        });
+      }
+    }
+  );
+
+  router.get('/tenant/dispatch/streamers', requireTenantAuth, (req: Request, res: Response) => {
+    const t = (req as TenantReq).tenant!;
+    const rawBucket = String(req.query.bucket || 'public_pool');
+    const bucket: 'public_pool' | 'assigned_all' | 'all' =
+      rawBucket === 'assigned_all'
+        ? 'assigned_all'
+        : rawBucket === 'all'
+        ? 'all'
+        : 'public_pool';
+
+    const result = dispatchDb.queryAdminStreamers({
+      bucket,
+      status: String(req.query.status || '').trim() || undefined,
+      qualification: String(req.query.qualification || '').trim() || undefined,
+      region: String(req.query.region || '').trim() || undefined,
+      employeeId: req.query.employeeId ? Number(req.query.employeeId) : undefined,
+      search: String(req.query.search || '').trim() || undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      pageSize: req.query.pageSize ? Number(req.query.pageSize) : 50,
+      tenantId: t.id,
+    });
+    res.json(result);
+  });
+
+  // 子后台同步接口严格隔离：绝不读取总后台全局采集池，仅返回本租户概况
+  router.post(
+    '/tenant/dispatch/sync-from-collector',
+    requireTenantAuth,
+    (req: Request, res: Response) => {
+      const t = (req as TenantReq).tenant!;
+      res.json({
+        syncedCount: 0,
+        overview: dispatchDb.getOverviewSummary(t.id),
+      });
+    }
+  );
+
+  const handleTenantManualAdd = (req: Request, res: Response) => {
+    const t = (req as TenantReq).tenant!;
+    const rawHandles = Array.isArray(req.body?.handles) ? (req.body.handles as string[]) : [];
+    const region = String(req.body?.region || 'AUTO').trim();
+    const cleaned = Array.from(
+      new Set(
+        rawHandles
+          .map((h) =>
+            String(h || '')
+              .trim()
+              .replace(/^https?:\/\/(www\.)?tiktok\.com\/@?/i, '')
+              .replace(/\/.*$/, '')
+              .replace(/^@/, '')
+          )
+          .filter(Boolean)
+      )
+    ).slice(0, 200);
+
+    if (cleaned.length === 0) {
+      res.status(400).json({ error: '请输入至少一个有效的主播用户名' });
+      return;
+    }
+
+    const qualification =
+      req.body?.inviteQualification === 'advanced_invitable'
+        ? 'advanced_invitable'
+        : 'invitable';
+
+    let added = 0;
+    for (const uid of cleaned) {
+      const inserted = dispatchDb.ingestQualifiedStreamer({
+        displayId: uid,
+        nickname: uid,
+        region,
+        country: region.replace('+', ''),
+        followers: 0,
+        coins: 0,
+        sessions30d: null,
+        hours30d: null,
+        inviteQualification: qualification,
+        statusNote:
+          qualification === 'advanced_invitable'
+            ? '子后台手动录入【进阶邀请】主播至本账号公共池'
+            : '子后台手动录入【可邀请】主播至本账号公共池',
+        tenantId: t.id,
+      });
+      if (inserted) added += 1;
+    }
+
+    res.json({
+      addedCount: added,
+      totalSubmitted: cleaned.length,
+      overview: dispatchDb.getOverviewSummary(t.id),
+    });
+  };
+  router.post('/tenant/dispatch/manual-add-pool', requireTenantAuth, handleTenantManualAdd);
+  router.post('/tenant/collector/manual-import', requireTenantAuth, handleTenantManualAdd);
+
+  router.post('/tenant/dispatch/assign/manual', requireTenantAuth, (req: Request, res: Response) => {
+    try {
+      const t = (req as TenantReq).tenant!;
+      const operator = buildTenantOperator(t);
+      const assignmentIds = Array.isArray(req.body?.assignmentIds)
+        ? (req.body.assignmentIds as number[]).map(Number)
+        : [];
+      const targetEmployeeId = Number(req.body?.targetEmployeeId);
+      const result = dispatchDb.manualAssignStreamers({
+        assignmentIds,
+        targetEmployeeId,
+        operator,
+        tenantId: t.id,
+      });
+      res.json({
+        ...result,
+        overview: dispatchDb.getOverviewSummary(t.id),
+        performance: dispatchDb.getPerformanceLeaderboard(t.id),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : '手动分配失败',
+      });
+    }
+  });
+
+  router.post(
+    '/tenant/dispatch/assign/round-robin',
+    requireTenantAuth,
+    (req: Request, res: Response) => {
+      try {
+        const t = (req as TenantReq).tenant!;
+        const operator = buildTenantOperator(t);
+        const singleBatchCount = Number(req.body?.singleBatchCount || 0);
+        const employeeIds = Array.isArray(req.body?.employeeIds)
+          ? (req.body.employeeIds as number[]).map(Number)
+          : undefined;
+        const result = dispatchDb.autoRoundRobinAssign({
+          singleBatchCount,
+          employeeIds,
+          operator,
+          tenantId: t.id,
+        });
+        res.json({
+          ...result,
+          overview: dispatchDb.getOverviewSummary(t.id),
+          performance: dispatchDb.getPerformanceLeaderboard(t.id),
+        });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : '自动轮询分配失败',
+        });
+      }
+    }
+  );
+
+  router.post('/tenant/dispatch/recycle', requireTenantAuth, (req: Request, res: Response) => {
+    try {
+      const t = (req as TenantReq).tenant!;
+      const operator = buildTenantOperator(t);
+      const assignmentIds = Array.isArray(req.body?.assignmentIds)
+        ? (req.body.assignmentIds as number[]).map(Number)
+        : [];
+      const result = dispatchDb.recycleStreamersToPublicPool({
+        assignmentIds,
+        operator,
+        tenantId: t.id,
+      });
+      res.json({
+        ...result,
+        overview: dispatchDb.getOverviewSummary(t.id),
+        performance: dispatchDb.getPerformanceLeaderboard(t.id),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : '回收主播失败',
+      });
+    }
+  });
+
+  router.get('/tenant/dispatch/logs', requireTenantAuth, (req: Request, res: Response) => {
+    const t = (req as TenantReq).tenant!;
+    const result = dispatchDb.listDispatchLogs({
+      actionType: String(req.query.actionType || '').trim() || undefined,
+      employeeId: req.query.employeeId ? Number(req.query.employeeId) : undefined,
+      search: String(req.query.search || '').trim() || undefined,
+      limit: req.query.limit ? Number(req.query.limit) : 150,
+      tenantId: t.id,
+    });
+    res.json(result);
+  });
+
+  router.get('/tenant/dispatch/staff-logs', requireTenantAuth, (req: Request, res: Response) => {
+    const t = (req as TenantReq).tenant!;
+    const items = dispatchDb.listEmployeeOperationLogs({
+      employeeId: req.query.employeeId ? Number(req.query.employeeId) : undefined,
+      limit: req.query.limit ? Number(req.query.limit) : 120,
+      tenantId: t.id,
+    });
+    res.json({ items });
+  });
+
+  router.put(
+    '/tenant/dispatch/script-template',
+    requireTenantAuth,
+    (req: Request, res: Response) => {
+      const t = (req as TenantReq).tenant!;
+      const template = dispatchDb.updateInviteScriptTemplate(String(req.body?.template || ''), t.id);
+      res.json({ inviteScriptTemplate: template });
+    }
+  );
+
+  router.get('/tenant/collector/summary', requireTenantAuth, (req: Request, res: Response) => {
+    const t = (req as TenantReq).tenant!;
+    const ov = dispatchDb.getOverviewSummary(t.id);
+    res.json({
+      ok: true,
+      totalStreamersCount: Number(ov.totalPoolStreamers || 0),
+      dispatchPoolCount: Number(ov.publicPoolAvailableCount || 0),
+      standardInvitableCount: Number(ov.standardInvitablePoolCount ?? ov.publicPoolAvailableCount ?? 0),
+      advancedInvitableCount: Number(ov.advancedInvitablePoolCount || 0),
+      pendingVerifyCount: 0,
+      rawTotalHint: Number(ov.totalPoolStreamers || 0),
+      serverTimeMs: Date.now(),
+    });
+  });
+
+  router.get('/tenant/collector/streamers', requireTenantAuth, (req: Request, res: Response) => {
+    const t = (req as TenantReq).tenant!;
+    const page = Math.max(1, Number(req.query.page || 1));
+    const pageSize = Math.min(200, Math.max(1, Number(req.query.pageSize || 50)));
+    const search = String(req.query.search || '').trim();
+    const region = String(req.query.region || '').trim();
+    const qualification = String(req.query.verifyStatus || '').trim();
+    const resData = dispatchDb.queryAdminStreamers({
+      bucket: 'all',
+      region: region || undefined,
+      qualification: qualification || undefined,
+      search: search || undefined,
+      page,
+      pageSize,
+      tenantId: t.id,
+    });
+
+    const mapped = resData.items.map((row) => ({
+      id: String(row.id),
+      displayId: row.streamerUid,
+      nickname: row.nickname || row.streamerUid,
+      region: row.region || 'AUTO',
+      country: row.country || row.region || 'AUTO',
+      followers: Number(row.followers || 0),
+      viewers: 0,
+      coins: Number(row.coins || 0),
+      todayDiamonds: Number(row.coins || 0),
+      todayEarnings: 0,
+      todayRevenue: 0,
+      sessions30d: row.sessions30d ?? null,
+      hours30d: row.hours30d ?? null,
+      last30dText:
+        row.sessions30d !== null && row.hours30d !== null
+          ? `${row.sessions30d}场 / ${row.hours30d}h`
+          : '-',
+      source: '租户主播库',
+      streamType: 'LIVE',
+      verifyStatus: (row.inviteQualification === 'advanced_invitable'
+        ? 'advanced_invitable'
+        : 'invitable') as 'invitable' | 'advanced_invitable',
+      verifyNote: row.verifyNote || '',
+      updatedAtText: row.enteredPoolAtText || '',
+      updatedAtMs: row.enteredPoolAtMs || Date.now(),
+      profileUrl: `https://www.tiktok.com/@${row.streamerUid}`,
+    }));
+
+    const regions = Array.from(
+      new Set(resData.items.map((i) => i.region).filter(Boolean))
+    );
+    res.json({
+      items: mapped,
+      total: resData.total,
+      page: resData.page,
+      pageSize: resData.pageSize,
+      totalPages: resData.totalPages,
+      facets: {
+        regions,
+        countries: regions,
+        sources: ['租户主播库'],
+        streamTypes: ['LIVE'],
+        verifyStatuses: ['invitable', 'advanced_invitable'],
+      },
+    });
+  });
+
   // ==================== 三、采集程序 Agent 接口 (/api/agent/*) ====================
 
   router.post('/agent/register', requireAgentAuth, (req: Request, res: Response) => {

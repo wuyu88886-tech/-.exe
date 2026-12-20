@@ -61,6 +61,21 @@ async function main() {
   );
   console.log(`[verify]    -> resources/icon.ico 包含 ${icoBuf.readUInt16LE(4)} 个尺寸`);
 
+  const distHtml = fs.readFileSync('dist/index.html', 'utf8');
+  const assetMatches = Array.from(
+    distHtml.matchAll(/(?:src|href)=["'](\.?\/assets\/[^"']+)["']/g)
+  ).map((m) => m[1]);
+  assert(assetMatches.length > 0, 'dist/index.html 未引用任何构建后的 assets 资源');
+  for (const assetRef of assetMatches) {
+    assert(
+      assetRef.startsWith('./assets/'),
+      `dist/index.html 引用了非相对路径资源: ${assetRef}（请确认 vite.config.ts 已设置 base: "./"）`
+    );
+    const localAsset = path.join('dist', assetRef.replace(/^\.\//, ''));
+    assert(fs.existsSync(localAsset), `dist/index.html 引用的资源不存在: ${localAsset}`);
+  }
+  console.log(`[verify]    -> dist/index.html 资源校验通过 (${assetMatches.length} 个相对路径资源)`);
+
   console.log('[verify] 3/5 校验 Electron 主进程与脚本语法...');
   for (const f of [
     'electron/main.cjs',

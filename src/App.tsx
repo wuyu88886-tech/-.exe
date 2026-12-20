@@ -534,6 +534,7 @@ export default function App() {
       <AdminLoginView
         onLoginSuccess={(user) => setAdminUser(user)}
         onSwitchToStaffPortal={() => switchPortalMode('staff')}
+        onSwitchToTenantPortal={() => switchPortalMode('tenant')}
         onSwitchToInstallerPortal={() => switchPortalMode('installer_public')}
       />
     );

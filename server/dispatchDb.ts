@@ -233,6 +233,30 @@ export class DispatchDatabaseService {
     if (!empCols.some((c) => c.name === 'avatar_url')) {
       this.db.exec(`ALTER TABLE employees ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''`);
     }
+    if (!empCols.some((c) => c.name === 'tenant_id')) {
+      this.db.exec(`ALTER TABLE employees ADD COLUMN tenant_id INTEGER NOT NULL DEFAULT 0`);
+    }
+    if (!cols.some((c) => c.name === 'tenant_id')) {
+      this.db.exec(`ALTER TABLE streamer_assignments ADD COLUMN tenant_id INTEGER NOT NULL DEFAULT 0`);
+    }
+    const dlCols = this.db
+      .prepare(`PRAGMA table_info(dispatch_logs)`)
+      .all() as Array<{ name: string }>;
+    if (!dlCols.some((c) => c.name === 'tenant_id')) {
+      this.db.exec(`ALTER TABLE dispatch_logs ADD COLUMN tenant_id INTEGER NOT NULL DEFAULT 0`);
+    }
+    const eolCols = this.db
+      .prepare(`PRAGMA table_info(employee_operation_logs)`)
+      .all() as Array<{ name: string }>;
+    if (!eolCols.some((c) => c.name === 'tenant_id')) {
+      this.db.exec(`ALTER TABLE employee_operation_logs ADD COLUMN tenant_id INTEGER NOT NULL DEFAULT 0`);
+    }
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_emp_tenant ON employees(tenant_id);
+      CREATE INDEX IF NOT EXISTS idx_sa_tenant ON streamer_assignments(tenant_id);
+      CREATE INDEX IF NOT EXISTS idx_dl_tenant ON dispatch_logs(tenant_id);
+      CREATE INDEX IF NOT EXISTS idx_eol_tenant ON employee_operation_logs(tenant_id);
+    `);
 
     const now = Date.now();
     const existingAdmins = this.db
@@ -341,21 +365,23 @@ export class DispatchDatabaseService {
     })();
   }
 
-  public getInviteScriptTemplate(): string {
+  public getInviteScriptTemplate(tenantId = 0): string {
+    const key = tenantId > 0 ? `invite_script_template:t${tenantId}` : 'invite_script_template';
     const row = this.db
-      .prepare(`SELECT value FROM dispatch_settings WHERE key = 'invite_script_template'`)
-      .get() as { value: string } | undefined;
+      .prepare(`SELECT value FROM dispatch_settings WHERE key = ?`)
+      .get(key) as { value: string } | undefined;
     return row?.value || DEFAULT_INVITE_SCRIPT;
   }
 
-  public updateInviteScriptTemplate(template: string): string {
+  public updateInviteScriptTemplate(template: string, tenantId = 0): string {
+    const key = tenantId > 0 ? `invite_script_template:t${tenantId}` : 'invite_script_template';
     const clean = (template || '').trim() || DEFAULT_INVITE_SCRIPT;
     this.db
       .prepare(
-        `INSERT INTO dispatch_settings (key, value) VALUES ('invite_script_template', ?)
+        `INSERT INTO dispatch_settings (key, value) VALUES (?, ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value`
       )
-      .run(clean);
+      .run(key, clean);
     return clean;
   }
 
@@ -550,7 +576,9 @@ export class DispatchDatabaseService {
     username: string;
     displayName: string;
     password: string;
+    tenantId?: number;
   }): EmployeeAccount {
+    const tenantId = Math.max(0, Math.floor(Number(params.tenantId) || 0));
     const username = (params.username || '').trim();
     const displayName = (params.displayName || '').trim() || username;
     const password = (params.password || '').trim();
@@ -569,39 +597,39 @@ export class DispatchDatabaseService {
       throw new Error(`账号 "${username}" 已存在，请更换其他登录名`);
     }
 
-    // Initialize round_robin_cursor to current min active cursor so new staff isn't starved or overloaded
+    // Initialize round_robin_cursor to current min active cursor within the same tenant
     const minCursorRow = this.db
       .prepare(
-        `SELECT MIN(round_robin_cursor) AS min_c FROM employees WHERE role = 'staff' AND is_active = 1`
+        `SELECT MIN(round_robin_cursor) AS min_c FROM employees WHERE role = 'staff' AND is_active = 1 AND tenant_id = ?`
       )
-      .get() as { min_c: number | null } | undefined;
+      .get(tenantId) as { min_c: number | null } | undefined;
     const initialCursor = minCursorRow?.min_c ?? 0;
 
     const now = Date.now();
     const res = this.db
       .prepare(
-        `INSERT INTO employees (username, display_name, password_hash, role, is_active, round_robin_cursor, created_at_ms, updated_at_ms)
-         VALUES (?, ?, ?, 'staff', 1, ?, ?, ?)`
+        `INSERT INTO employees (username, display_name, password_hash, role, is_active, round_robin_cursor, tenant_id, created_at_ms, updated_at_ms)
+         VALUES (?, ?, ?, 'staff', 1, ?, ?, ?, ?)`
       )
-      .run(username, displayName, hashPassword(password), initialCursor, now, now);
+      .run(username, displayName, hashPassword(password), initialCursor, tenantId, now, now);
 
-    const list = this.listEmployeesWithStats();
+    const list = this.listEmployeesWithStats(tenantId);
     const created = list.find((e) => e.id === Number(res.lastInsertRowid));
     if (!created) throw new Error('创建员工失败');
     return created;
   }
 
-  public setEmployeeActive(employeeId: number, isActive: boolean): void {
+  public setEmployeeActive(employeeId: number, isActive: boolean, tenantId = 0): void {
     const target = this.db
-      .prepare(`SELECT id, role FROM employees WHERE id = ?`)
-      .get(employeeId) as { id: number; role: UserRole } | undefined;
-    if (!target) throw new Error('员工不存在');
+      .prepare(`SELECT id, role, tenant_id FROM employees WHERE id = ? AND tenant_id = ?`)
+      .get(employeeId, tenantId) as { id: number; role: UserRole; tenant_id: number } | undefined;
+    if (!target) throw new Error('员工不存在或无权操作该账号');
     if (target.role === 'admin') throw new Error('不能禁用总管理员账号');
 
     const now = Date.now();
     this.db
-      .prepare(`UPDATE employees SET is_active = ?, updated_at_ms = ? WHERE id = ?`)
-      .run(isActive ? 1 : 0, now, employeeId);
+      .prepare(`UPDATE employees SET is_active = ?, updated_at_ms = ? WHERE id = ? AND tenant_id = ?`)
+      .run(isActive ? 1 : 0, now, employeeId, tenantId);
 
     if (!isActive) {
       // Immediately revoke all active login tokens for disabled employee
@@ -609,20 +637,20 @@ export class DispatchDatabaseService {
     }
   }
 
-  public resetEmployeePassword(employeeId: number, newPassword: string): void {
+  public resetEmployeePassword(employeeId: number, newPassword: string, tenantId = 0): void {
     const cleanPwd = (newPassword || '').trim();
     if (cleanPwd.length < 4) {
       throw new Error('重置密码长度至少为 4 位');
     }
     const target = this.db
-      .prepare(`SELECT id, role FROM employees WHERE id = ?`)
-      .get(employeeId) as { id: number; role: UserRole } | undefined;
-    if (!target) throw new Error('员工不存在');
+      .prepare(`SELECT id, role FROM employees WHERE id = ? AND tenant_id = ?`)
+      .get(employeeId, tenantId) as { id: number; role: UserRole } | undefined;
+    if (!target) throw new Error('员工不存在或无权操作该账号');
 
     const now = Date.now();
     this.db
-      .prepare(`UPDATE employees SET password_hash = ?, updated_at_ms = ? WHERE id = ?`)
-      .run(hashPassword(cleanPwd), now, employeeId);
+      .prepare(`UPDATE employees SET password_hash = ?, updated_at_ms = ? WHERE id = ? AND tenant_id = ?`)
+      .run(hashPassword(cleanPwd), now, employeeId, tenantId);
 
     // Revoke existing sessions so old password holders must re-authenticate
     if (target.role === 'staff') {
@@ -630,15 +658,15 @@ export class DispatchDatabaseService {
     }
   }
 
-  public updateEmployeeDisplayName(employeeId: number, displayName: string): void {
+  public updateEmployeeDisplayName(employeeId: number, displayName: string, tenantId = 0): void {
     const clean = (displayName || '').trim();
     if (!clean) throw new Error('员工姓名不能为空');
     this.db
-      .prepare(`UPDATE employees SET display_name = ?, updated_at_ms = ? WHERE id = ?`)
-      .run(clean, Date.now(), employeeId);
+      .prepare(`UPDATE employees SET display_name = ?, updated_at_ms = ? WHERE id = ? AND tenant_id = ?`)
+      .run(clean, Date.now(), employeeId, tenantId);
   }
 
-  public listEmployeesWithStats(): EmployeeAccount[] {
+  public listEmployeesWithStats(tenantId = 0): EmployeeAccount[] {
     const rows = this.db
       .prepare(
         `SELECT
@@ -655,12 +683,12 @@ export class DispatchDatabaseService {
            SUM(CASE WHEN sa.dispatch_status = 'invite_success' THEN 1 ELSE 0 END) AS success_count,
            SUM(CASE WHEN sa.dispatch_status = 'invite_failed' THEN 1 ELSE 0 END) AS failed_count
          FROM employees e
-         LEFT JOIN streamer_assignments sa ON sa.assigned_employee_id = e.id
-         WHERE e.role = 'staff'
+         LEFT JOIN streamer_assignments sa ON sa.assigned_employee_id = e.id AND sa.tenant_id = e.tenant_id
+         WHERE e.role = 'staff' AND e.tenant_id = ?
          GROUP BY e.id
          ORDER BY e.is_active DESC, e.id ASC`
       )
-      .all() as Array<{
+      .all(tenantId) as Array<{
       id: number;
       username: string;
       display_name: string;
@@ -718,6 +746,7 @@ export class DispatchDatabaseService {
       todayDiamonds?: number;
       todayEarnings?: number;
       todayRevenue?: number;
+      tenantId?: number;
     }
   ): boolean {
     const uid = (rec.displayId || '').trim().replace(/^@/, '');
@@ -748,9 +777,10 @@ export class DispatchDatabaseService {
         ? normalizedRegion.replace(/\+$/, '').trim()
         : '';
 
+    const tenantId = Math.max(0, Math.floor(Number((rec as { tenantId?: number }).tenantId) || 0));
     const existing = this.db
-      .prepare(`SELECT id FROM streamer_assignments WHERE lower(streamer_uid) = lower(?) LIMIT 1`)
-      .get(uid) as { id: number } | undefined;
+      .prepare(`SELECT id, tenant_id FROM streamer_assignments WHERE lower(streamer_uid) = lower(?) LIMIT 1`)
+      .get(uid) as { id: number; tenant_id: number } | undefined;
 
     const safeCoins = Math.max(0, Number(rec.coins || 0), Number(rec.todayDiamonds || 0));
     const safeTodayDiamonds = Math.max(0, Number(rec.todayDiamonds ?? safeCoins) || 0);
@@ -758,6 +788,9 @@ export class DispatchDatabaseService {
     const safeTodayRevenue = Math.max(0, Number(rec.todayRevenue || 0) || 0);
 
     if (existing) {
+      if (Number(existing.tenant_id || 0) !== tenantId) {
+        return false;
+      }
       this.db
         .prepare(
           `UPDATE streamer_assignments
@@ -774,7 +807,7 @@ export class DispatchDatabaseService {
                invite_qualification = CASE WHEN ? = 'advanced_invitable' THEN 'advanced_invitable' ELSE invite_qualification END,
                verify_note = CASE WHEN ? != '' THEN ? ELSE verify_note END,
                updated_at_ms = ?
-           WHERE id = ?`
+           WHERE id = ? AND tenant_id = ?`
         )
         .run(
           rec.nickname || '',
@@ -794,7 +827,8 @@ export class DispatchDatabaseService {
           rec.statusNote || '',
           rec.statusNote || '',
           now,
-          existing.id
+          existing.id,
+          tenantId
         );
       return false;
     }
@@ -811,8 +845,8 @@ export class DispatchDatabaseService {
            today_diamonds, today_earnings, today_revenue,
            sessions_30d, hours_30d, invite_qualification, verify_note, dispatch_status,
            assigned_employee_id, assigned_by_id, assigned_by_name, assigned_at_ms,
-           recycle_count, staff_remark, entered_pool_at_ms, updated_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_assign', NULL, NULL, '', NULL, 0, '', ?, ?)`
+           recycle_count, staff_remark, tenant_id, entered_pool_at_ms, updated_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_assign', NULL, NULL, '', NULL, 0, '', ?, ?, ?)`
       )
       .run(
         uid,
@@ -828,6 +862,7 @@ export class DispatchDatabaseService {
         rec.hours30d ?? null,
         qualification,
         rec.statusNote || defaultNote,
+        tenantId,
         now,
         now
       );
@@ -989,6 +1024,7 @@ export class DispatchDatabaseService {
     search?: string;
     page?: number;
     pageSize?: number;
+    tenantId?: number;
   }): {
     items: PoolStreamerItem[];
     total: number;
@@ -997,10 +1033,11 @@ export class DispatchDatabaseService {
     totalPages: number;
     facets: { regions: string[]; countries: string[] };
   } {
+    const tenantId = Math.max(0, Math.floor(Number(params.tenantId) || 0));
     const page = Math.max(1, Number(params.page) || 1);
     const pageSize = Math.min(200, Math.max(10, Number(params.pageSize) || 50));
-    const clauses: string[] = ['1=1'];
-    const bindArgs: Array<string | number> = [];
+    const clauses: string[] = ['sa.tenant_id = ?'];
+    const bindArgs: Array<string | number> = [tenantId];
 
     if (params.bucket === 'public_pool') {
       clauses.push(
@@ -1071,14 +1108,14 @@ export class DispatchDatabaseService {
 
     const regionFacetRows = this.db
       .prepare(
-        `SELECT DISTINCT region AS val FROM streamer_assignments WHERE region != '' AND region != 'AUTO' ORDER BY region ASC`
+        `SELECT DISTINCT region AS val FROM streamer_assignments WHERE tenant_id = ? AND region != '' AND region != 'AUTO' ORDER BY region ASC`
       )
-      .all() as Array<{ val: string }>;
+      .all(tenantId) as Array<{ val: string }>;
     const countryFacetRows = this.db
       .prepare(
-        `SELECT DISTINCT country AS val FROM streamer_assignments WHERE country != '' AND country != 'AUTO' ORDER BY country ASC`
+        `SELECT DISTINCT country AS val FROM streamer_assignments WHERE tenant_id = ? AND country != '' AND country != 'AUTO' ORDER BY country ASC`
       )
-      .all() as Array<{ val: string }>;
+      .all(tenantId) as Array<{ val: string }>;
 
     return {
       items: rows.map((r) => this.mapAssignmentRow(r)),
@@ -1097,18 +1134,20 @@ export class DispatchDatabaseService {
     assignmentIds: number[];
     targetEmployeeId: number;
     operator: AuthUser;
+    tenantId?: number;
   }): { assignedCount: number; targetEmployeeName: string } {
+    const tenantId = Math.max(0, Math.floor(Number(params.tenantId) || 0));
     const { assignmentIds, targetEmployeeId, operator } = params;
     if (!assignmentIds || assignmentIds.length === 0) {
       throw new Error('请先勾选至少一名待分配主播');
     }
 
     const emp = this.db
-      .prepare(`SELECT id, username, display_name, role, is_active FROM employees WHERE id = ?`)
-      .get(targetEmployeeId) as RawEmployeeRow | undefined;
+      .prepare(`SELECT id, username, display_name, role, is_active FROM employees WHERE id = ? AND tenant_id = ?`)
+      .get(targetEmployeeId, tenantId) as RawEmployeeRow | undefined;
 
     if (!emp || emp.role !== 'staff') {
-      throw new Error('目标员工不存在');
+      throw new Error('目标员工不存在或不属于当前账号');
     }
     if (emp.is_active !== 1) {
       throw new Error(`员工 "${emp.display_name}" 已被禁用，无法分配主播`);
@@ -1124,7 +1163,7 @@ export class DispatchDatabaseService {
 
     const tx = this.db.transaction(() => {
       const selectStmt = this.db.prepare(
-        `SELECT id, streamer_uid, assigned_employee_id FROM streamer_assignments WHERE id = ?`
+        `SELECT id, streamer_uid, assigned_employee_id FROM streamer_assignments WHERE id = ? AND tenant_id = ?`
       );
       const updateStmt = this.db.prepare(
         `UPDATE streamer_assignments
@@ -1134,22 +1173,22 @@ export class DispatchDatabaseService {
              assigned_by_name = ?,
              assigned_at_ms = ?,
              updated_at_ms = ?
-         WHERE id = ?`
+         WHERE id = ? AND tenant_id = ?`
       );
       const insertLogStmt = this.db.prepare(
         `INSERT INTO dispatch_logs (
            streamer_uid, action_type, operator_id, operator_name,
-           target_employee_id, target_employee_name, batch_id, created_at_ms, created_time_text
-         ) VALUES (?, 'manual_assign', ?, ?, ?, ?, ?, ?, ?)`
+           target_employee_id, target_employee_name, batch_id, tenant_id, created_at_ms, created_time_text
+         ) VALUES (?, 'manual_assign', ?, ?, ?, ?, ?, ?, ?, ?)`
       );
 
       for (const id of assignmentIds) {
-        const row = selectStmt.get(Number(id)) as
+        const row = selectStmt.get(Number(id), tenantId) as
           | { id: number; streamer_uid: string; assigned_employee_id: number | null }
           | undefined;
         if (!row || row.assigned_employee_id !== null) continue;
 
-        updateStmt.run(emp.id, operator.id, operatorLabel, now, now, row.id);
+        updateStmt.run(emp.id, operator.id, operatorLabel, now, now, row.id, tenantId);
         insertLogStmt.run(
           row.streamer_uid,
           operator.id,
@@ -1157,6 +1196,7 @@ export class DispatchDatabaseService {
           emp.id,
           targetLabel,
           batchId,
+          tenantId,
           now,
           timeText
         );
@@ -1177,10 +1217,12 @@ export class DispatchDatabaseService {
     singleBatchCount: number;
     employeeIds?: number[];
     operator: AuthUser;
+    tenantId?: number;
   }): {
     assignedCount: number;
     breakdown: Array<{ employeeId: number; displayName: string; count: number }>;
   } {
+    const tenantId = Math.max(0, Math.floor(Number(params.tenantId) || 0));
     const count = Math.min(500, Math.max(1, Math.floor(Number(params.singleBatchCount) || 0)));
     if (count <= 0) {
       throw new Error('请输入大于 0 的单次分配数量');
@@ -1191,10 +1233,10 @@ export class DispatchDatabaseService {
       .prepare(
         `SELECT id, username, display_name, round_robin_cursor
          FROM employees
-         WHERE role = 'staff' AND is_active = 1
+         WHERE role = 'staff' AND is_active = 1 AND tenant_id = ?
          ORDER BY round_robin_cursor ASC, id ASC`
       )
-      .all() as Array<{
+      .all(tenantId) as Array<{
       id: number;
       username: string;
       display_name: string;
@@ -1214,12 +1256,13 @@ export class DispatchDatabaseService {
       .prepare(
         `SELECT id, streamer_uid
          FROM streamer_assignments
-         WHERE assigned_employee_id IS NULL
+         WHERE tenant_id = ?
+           AND assigned_employee_id IS NULL
            AND dispatch_status IN ('pending_assign', 'recycled')
          ORDER BY entered_pool_at_ms ASC, id ASC
          LIMIT ?`
       )
-      .all(count) as Array<{ id: number; streamer_uid: string }>;
+      .all(tenantId, count) as Array<{ id: number; streamer_uid: string }>;
 
     if (availableStreamers.length === 0) {
       throw new Error('公共主播池当前暂无待分配的可邀请主播');
@@ -1242,16 +1285,16 @@ export class DispatchDatabaseService {
              assigned_by_name = ?,
              assigned_at_ms = ?,
              updated_at_ms = ?
-         WHERE id = ?`
+         WHERE id = ? AND tenant_id = ?`
       );
       const bumpCursorStmt = this.db.prepare(
-        `UPDATE employees SET round_robin_cursor = round_robin_cursor + 1, updated_at_ms = ? WHERE id = ?`
+        `UPDATE employees SET round_robin_cursor = round_robin_cursor + 1, updated_at_ms = ? WHERE id = ? AND tenant_id = ?`
       );
       const insertLogStmt = this.db.prepare(
         `INSERT INTO dispatch_logs (
            streamer_uid, action_type, operator_id, operator_name,
-           target_employee_id, target_employee_name, batch_id, created_at_ms, created_time_text
-         ) VALUES (?, 'round_robin_assign', ?, ?, ?, ?, ?, ?, ?)`
+           target_employee_id, target_employee_name, batch_id, tenant_id, created_at_ms, created_time_text
+         ) VALUES (?, 'round_robin_assign', ?, ?, ?, ?, ?, ?, ?, ?)`
       );
 
       for (let i = 0; i < availableStreamers.length; i++) {
@@ -1259,8 +1302,8 @@ export class DispatchDatabaseService {
         const staff = activeStaff[i % activeStaff.length];
         const targetLabel = `${staff.display_name} (${staff.username})`;
 
-        updateStmt.run(staff.id, params.operator.id, operatorLabel, now, now, streamer.id);
-        bumpCursorStmt.run(now, staff.id);
+        updateStmt.run(staff.id, params.operator.id, operatorLabel, now, now, streamer.id, tenantId);
+        bumpCursorStmt.run(now, staff.id, tenantId);
         insertLogStmt.run(
           streamer.streamer_uid,
           params.operator.id,
@@ -1268,6 +1311,7 @@ export class DispatchDatabaseService {
           staff.id,
           targetLabel,
           batchId,
+          tenantId,
           now,
           timeText
         );
@@ -1295,7 +1339,9 @@ export class DispatchDatabaseService {
   public recycleStreamersToPublicPool(params: {
     assignmentIds: number[];
     operator: AuthUser;
+    tenantId?: number;
   }): { recycledCount: number } {
+    const tenantId = Math.max(0, Math.floor(Number(params.tenantId) || 0));
     const { assignmentIds, operator } = params;
     if (!assignmentIds || assignmentIds.length === 0) {
       throw new Error('请选择要回收的主播');
@@ -1313,7 +1359,7 @@ export class DispatchDatabaseService {
         `SELECT sa.id, sa.streamer_uid, sa.assigned_employee_id, e.display_name, e.username
          FROM streamer_assignments sa
          LEFT JOIN employees e ON e.id = sa.assigned_employee_id
-         WHERE sa.id = ?`
+         WHERE sa.id = ? AND sa.tenant_id = ?`
       );
       const recycleStmt = this.db.prepare(
         `UPDATE streamer_assignments
@@ -1322,17 +1368,17 @@ export class DispatchDatabaseService {
              contacted_at_ms = NULL,
              recycle_count = recycle_count + 1,
              updated_at_ms = ?
-         WHERE id = ?`
+         WHERE id = ? AND tenant_id = ?`
       );
       const insertLogStmt = this.db.prepare(
         `INSERT INTO dispatch_logs (
            streamer_uid, action_type, operator_id, operator_name,
-           target_employee_id, target_employee_name, batch_id, created_at_ms, created_time_text
-         ) VALUES (?, 'recycle', ?, ?, ?, ?, ?, ?, ?)`
+           target_employee_id, target_employee_name, batch_id, tenant_id, created_at_ms, created_time_text
+         ) VALUES (?, 'recycle', ?, ?, ?, ?, ?, ?, ?, ?)`
       );
 
       for (const id of assignmentIds) {
-        const row = getStmt.get(Number(id)) as
+        const row = getStmt.get(Number(id), tenantId) as
           | {
               id: number;
               streamer_uid: string;
@@ -1348,7 +1394,7 @@ export class DispatchDatabaseService {
           ? `收回自 ${row.display_name} (${row.username}) → 放回公共池`
           : '收回放回公共池';
 
-        recycleStmt.run(now, row.id);
+        recycleStmt.run(now, row.id, tenantId);
         insertLogStmt.run(
           row.streamer_uid,
           operator.id,
@@ -1356,6 +1402,7 @@ export class DispatchDatabaseService {
           row.assigned_employee_id,
           prevOwner,
           batchId,
+          tenantId,
           now,
           timeText
         );
@@ -1374,14 +1421,15 @@ export class DispatchDatabaseService {
 
   // ==================== 分配日志、操作日志与业绩看板 (Admin) ====================
 
-  public getOverviewSummary(): DispatchOverviewSummary {
+  public getOverviewSummary(tenantId = 0): DispatchOverviewSummary {
     const statusCounts = this.db
       .prepare(
         `SELECT dispatch_status, COUNT(*) AS cnt
          FROM streamer_assignments
+         WHERE tenant_id = ?
          GROUP BY dispatch_status`
       )
-      .all() as Array<{ dispatch_status: DispatchStatusCode; cnt: number }>;
+      .all(tenantId) as Array<{ dispatch_status: DispatchStatusCode; cnt: number }>;
 
     const map = new Map<DispatchStatusCode, number>();
     let totalPoolStreamers = 0;
@@ -1400,19 +1448,20 @@ export class DispatchDatabaseService {
            COUNT(*) AS total_emp,
            SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS active_emp
          FROM employees
-         WHERE role = 'staff'`
+         WHERE role = 'staff' AND tenant_id = ?`
       )
-      .get() as { total_emp: number; active_emp: number | null };
+      .get(tenantId) as { total_emp: number; active_emp: number | null };
 
     const qualCounts = this.db
       .prepare(
         `SELECT invite_qualification, COUNT(*) AS cnt
          FROM streamer_assignments
-         WHERE assigned_employee_id IS NULL
+         WHERE tenant_id = ?
+           AND assigned_employee_id IS NULL
            AND dispatch_status IN ('pending_assign', 'recycled')
          GROUP BY invite_qualification`
       )
-      .all() as Array<{ invite_qualification: string; cnt: number }>;
+      .all(tenantId) as Array<{ invite_qualification: string; cnt: number }>;
 
     let standardInvitablePoolCount = 0;
     let advancedInvitablePoolCount = 0;
@@ -1437,11 +1486,11 @@ export class DispatchDatabaseService {
       totalPoolStreamers,
       activeEmployeesCount: Number(empStats?.active_emp || 0),
       totalEmployeesCount: Number(empStats?.total_emp || 0),
-      inviteScriptTemplate: this.getInviteScriptTemplate(),
+      inviteScriptTemplate: this.getInviteScriptTemplate(tenantId),
     };
   }
 
-  public getPerformanceLeaderboard(): EmployeePerformanceRow[] {
+  public getPerformanceLeaderboard(tenantId = 0): EmployeePerformanceRow[] {
     const rows = this.db
       .prepare(
         `SELECT
@@ -1457,15 +1506,16 @@ export class DispatchDatabaseService {
              SELECT COUNT(*)
              FROM dispatch_logs dl
              WHERE dl.target_employee_id = e.id
+               AND dl.tenant_id = e.tenant_id
                AND dl.action_type IN ('manual_assign', 'round_robin_assign')
            ) AS cumulative_dispatched_count
          FROM employees e
-         LEFT JOIN streamer_assignments sa ON sa.assigned_employee_id = e.id
-         WHERE e.role = 'staff'
+         LEFT JOIN streamer_assignments sa ON sa.assigned_employee_id = e.id AND sa.tenant_id = e.tenant_id
+         WHERE e.role = 'staff' AND e.tenant_id = ?
          GROUP BY e.id
          ORDER BY invite_success_count DESC, current_assigned_count DESC, e.id ASC`
       )
-      .all() as Array<{
+      .all(tenantId) as Array<{
       employee_id: number;
       username: string;
       display_name: string;
@@ -1502,10 +1552,12 @@ export class DispatchDatabaseService {
     employeeId?: number;
     search?: string;
     limit?: number;
+    tenantId?: number;
   }): { items: DispatchLogRecord[]; total: number } {
+    const tenantId = Math.max(0, Math.floor(Number(params.tenantId) || 0));
     const limit = Math.min(500, Math.max(20, Number(params.limit) || 150));
-    const clauses: string[] = ['1=1'];
-    const args: Array<string | number> = [];
+    const clauses: string[] = ['tenant_id = ?'];
+    const args: Array<string | number> = [tenantId];
 
     if (params.actionType) {
       clauses.push(`action_type = ?`);
@@ -1569,10 +1621,15 @@ export class DispatchDatabaseService {
   public listEmployeeOperationLogs(params: {
     employeeId?: number;
     limit?: number;
+    tenantId?: number;
   }): StaffOperationLogRecord[] {
     const limit = Math.min(300, Math.max(20, Number(params.limit) || 100));
     const clauses: string[] = ['1=1'];
     const args: Array<number> = [];
+    if (typeof params.tenantId === 'number') {
+      clauses.push(`tenant_id = ?`);
+      args.push(Math.max(0, Math.floor(params.tenantId)));
+    }
     if (params.employeeId && params.employeeId > 0) {
       clauses.push(`employee_id = ?`);
       args.push(params.employeeId);
@@ -1916,15 +1973,21 @@ export class DispatchDatabaseService {
       if (!owns) return;
     }
 
+    const empRow = this.db
+      .prepare(`SELECT tenant_id FROM employees WHERE id = ? LIMIT 1`)
+      .get(params.employee.id) as { tenant_id: number } | undefined;
+    const empTenantId = empRow ? Number(empRow.tenant_id || 0) : 0;
+
     const now = Date.now();
     this.db
       .prepare(
         `INSERT INTO employee_operation_logs (
-           employee_id, employee_username, employee_name, streamer_uid,
+           tenant_id, employee_id, employee_username, employee_name, streamer_uid,
            operation_type, old_status, new_status, detail, created_at_ms, created_time_text
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
+        empTenantId,
         params.employee.id,
         params.employee.username,
         params.employee.displayName,

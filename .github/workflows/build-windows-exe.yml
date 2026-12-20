@@ -52,12 +52,18 @@ jobs:
             exit $LASTEXITCODE
           }
           if (-not (Test-Path "node_modules/@rollup/rollup-win32-x64-msvc")) {
-            Write-Warning "未自动安装 @rollup/rollup-win32-x64-msvc，正在显式补装..."
-            npm install --no-save @rollup/rollup-win32-x64-msvc --no-audit --no-fund 2>&1 | Tee-Object -FilePath "release/01-npm-install.log" -Append
+            $rollupVer = node -p "require('./node_modules/rollup/package.json').version"
+            Write-Warning "未自动安装 @rollup/rollup-win32-x64-msvc，正在显式补装版本 $rollupVer ..."
+            npm install --no-save "@rollup/rollup-win32-x64-msvc@$rollupVer" --no-audit --no-fund 2>&1 | Tee-Object -FilePath "release/01-npm-install.log" -Append
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path "node_modules/@rollup/rollup-win32-x64-msvc")) {
-              Write-Error "补装 @rollup/rollup-win32-x64-msvc 失败！"
+              Write-Error "补装 @rollup/rollup-win32-x64-msvc@$rollupVer 失败！"
               exit 1
             }
+          }
+          node -e "require('@rollup/rollup-win32-x64-msvc'); console.log('已验证 @rollup/rollup-win32-x64-msvc 原生模块可正常加载')"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "@rollup/rollup-win32-x64-msvc 无法加载！"
+            exit 1
           }
 
       - name: 5. 安装固定版本 Electron 与 electron-builder

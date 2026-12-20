@@ -32,6 +32,9 @@ interface AdminDispatchViewProps {
   currentAdmin: AuthUser;
   onNotify: (msg: string) => void;
   onOpenStaffPortalPreview: () => void;
+  apiBasePath?: string;
+  customFetch?: (input: string, init?: RequestInit) => Promise<Response>;
+  isTenantMode?: boolean;
 }
 
 type SubTabId = 'pool' | 'performance' | 'employees' | 'logs';
@@ -50,6 +53,9 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
   currentAdmin,
   onNotify,
   onOpenStaffPortalPreview,
+  apiBasePath = '/api/admin/dispatch',
+  customFetch = apiFetch,
+  isTenantMode = false,
 }) => {
   const [subTab, setSubTab] = useState<SubTabId>('pool');
 
@@ -144,7 +150,7 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
   const activeEmployees = employees.filter((e) => e.isActive);
 
   const fetchOverviewData = useCallback(async () => {
-    const res = await apiFetch('/api/admin/dispatch/overview');
+    const res = await customFetch(`${apiBasePath}/overview`);
     if (!res.ok) return;
     const data = await res.json();
     setOverview(data.overview);
@@ -157,7 +163,7 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
       const firstActive = empList.find((e) => e.isActive);
       return firstActive ? firstActive.id : 0;
     });
-  }, []);
+  }, [apiBasePath, customFetch]);
 
   const fetchPoolStreamers = useCallback(async () => {
     setLoadingStreamers(true);
@@ -175,7 +181,7 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
       }
       if (searchQuery.trim()) qs.set('search', searchQuery.trim());
 
-      const res = await apiFetch(`/api/admin/dispatch/streamers?${qs.toString()}`);
+      const res = await customFetch(`${apiBasePath}/streamers?${qs.toString()}`);
       if (!res.ok) return;
       const data = await res.json();
       setStreamers(data.items || []);
@@ -188,7 +194,7 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
     } finally {
       setLoadingStreamers(false);
     }
-  }, [bucket, page, qualificationFilter, regionFilter, statusFilter, employeeFilter, searchQuery]);
+  }, [apiBasePath, customFetch, bucket, page, qualificationFilter, regionFilter, statusFilter, employeeFilter, searchQuery]);
 
   const fetchLogs = useCallback(async () => {
     if (logMode === 'dispatch') {
@@ -196,7 +202,7 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
       if (logActionFilter) qs.set('actionType', logActionFilter);
       if (logEmployeeFilter > 0) qs.set('employeeId', String(logEmployeeFilter));
       if (logSearch.trim()) qs.set('search', logSearch.trim());
-      const res = await apiFetch(`/api/admin/dispatch/logs?${qs.toString()}`);
+      const res = await customFetch(`${apiBasePath}/logs?${qs.toString()}`);
       if (res.ok) {
         const data = await res.json();
         setDispatchLogs(data.items || []);
@@ -205,13 +211,13 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
     } else {
       const qs = new URLSearchParams({ limit: '150' });
       if (logEmployeeFilter > 0) qs.set('employeeId', String(logEmployeeFilter));
-      const res = await apiFetch(`/api/admin/dispatch/staff-logs?${qs.toString()}`);
+      const res = await customFetch(`${apiBasePath}/staff-logs?${qs.toString()}`);
       if (res.ok) {
         const data = await res.json();
         setStaffOpLogs(data.items || []);
       }
     }
-  }, [logMode, logActionFilter, logEmployeeFilter, logSearch]);
+  }, [apiBasePath, customFetch, logMode, logActionFilter, logEmployeeFilter, logSearch]);
 
   useEffect(() => {
     fetchOverviewData();
@@ -220,22 +226,24 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
   useEffect(() => {
     if (subTab === 'pool') {
       fetchPoolStreamers();
-      // 每次切入公共池时自动静默同步一次核验合格主播库，确保最新核验数据无缝入池
-      apiFetch('/api/admin/dispatch/sync-from-collector', { method: 'POST' })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (data?.newlyAdded && data.newlyAdded > 0) {
-            setOverview(data.overview);
-            fetchPoolStreamers();
-          }
-        })
-        .catch(() => {});
+      if (!isTenantMode) {
+        // 每次切入公共池时自动静默同步一次核验合格主播库，确保最新核验数据无缝入池
+        customFetch(`${apiBasePath}/sync-from-collector`, { method: 'POST' })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            if (data?.newlyAdded && data.newlyAdded > 0) {
+              setOverview(data.overview);
+              fetchPoolStreamers();
+            }
+          })
+          .catch(() => {});
+      }
     } else if (subTab === 'logs') {
       fetchLogs();
     } else {
       fetchOverviewData();
     }
-  }, [subTab, fetchPoolStreamers, fetchLogs, fetchOverviewData]);
+  }, [subTab, fetchPoolStreamers, fetchLogs, fetchOverviewData, isTenantMode, apiBasePath, customFetch]);
 
   const handleCopyStaffPortalUrl = async () => {
     try {
@@ -249,7 +257,7 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
   };
 
   const handleSyncFromCollector = async () => {
-    const res = await apiFetch('/api/admin/dispatch/sync-from-collector', { method: 'POST' });
+    const res = await customFetch(`${apiBasePath}/sync-from-collector`, { method: 'POST' });
     const data = await res.json();
     if (res.ok) {
       setOverview(data.overview);
@@ -272,7 +280,7 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
       onNotify('请输入至少一个可邀请主播 ID');
       return;
     }
-    const res = await apiFetch('/api/admin/dispatch/manual-add-pool', {
+    const res = await customFetch(`${apiBasePath}/manual-add-pool`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ handles: lines, inviteQualification: manualQualification }),
@@ -303,7 +311,7 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
     }
     setDispatchBusy(true);
     try {
-      const res = await apiFetch('/api/admin/dispatch/assign/manual', {
+      const res = await customFetch(`${apiBasePath}/assign/manual`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -333,7 +341,7 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
     }
     setDispatchBusy(true);
     try {
-      const res = await apiFetch('/api/admin/dispatch/assign/round-robin', {
+      const res = await customFetch(`${apiBasePath}/assign/round-robin`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ singleBatchCount: count }),
@@ -362,7 +370,7 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
     }
     setDispatchBusy(true);
     try {
-      const res = await apiFetch('/api/admin/dispatch/recycle', {
+      const res = await customFetch(`${apiBasePath}/recycle`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ assignmentIds: ids }),
@@ -389,7 +397,7 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
     }
     setCreatingEmp(true);
     try {
-      const res = await apiFetch('/api/admin/dispatch/employees', {
+      const res = await customFetch(`${apiBasePath}/employees`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -416,7 +424,7 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
   };
 
   const handleToggleEmployeeActive = async (emp: EmployeeAccount) => {
-    const res = await apiFetch(`/api/admin/dispatch/employees/${emp.id}/status`, {
+    const res = await customFetch(`${apiBasePath}/employees/${emp.id}/status`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ isActive: !emp.isActive }),
@@ -439,7 +447,7 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
   const handleConfirmResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetPwdTarget || !resetPwdValue.trim()) return;
-    const res = await apiFetch(`/api/admin/dispatch/employees/${resetPwdTarget.id}/reset-password`, {
+    const res = await customFetch(`${apiBasePath}/employees/${resetPwdTarget.id}/reset-password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ newPassword: resetPwdValue.trim() }),
@@ -456,7 +464,7 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
 
   const handleSaveScriptTemplate = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await apiFetch('/api/admin/dispatch/script-template', {
+    const res = await customFetch(`${apiBasePath}/script-template`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ template: scriptDraft }),
@@ -473,7 +481,8 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
 
   const handleChangeAdminPwd = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await apiFetch('/api/auth/change-password', {
+    const pwdEndpoint = isTenantMode ? '/api/tenant/auth/change-password' : '/api/auth/change-password';
+    const res = await customFetch(pwdEndpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ oldPassword: oldAdminPwd, newPassword: newAdminPwd }),
@@ -1691,7 +1700,9 @@ export const AdminDispatchView: React.FC<AdminDispatchViewProps> = ({
             onSubmit={handleChangeAdminPwd}
             className="w-full max-w-sm bg-white border border-slate-200 p-5 shadow-xl space-y-3.5"
           >
-            <h3 className="text-sm font-bold text-slate-900">修改总管理员登录密码</h3>
+            <h3 className="text-sm font-bold text-slate-900">
+              {isTenantMode ? '修改登录密码' : '修改总管理员登录密码'}
+            </h3>
             <input
               type="password"
               value={oldAdminPwd}

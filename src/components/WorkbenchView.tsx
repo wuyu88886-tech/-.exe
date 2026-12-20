@@ -37,6 +37,9 @@ interface WorkbenchViewProps {
   externalBridge: ExternalBridgeStatus | null;
   probingProxy: boolean;
   isMasterEdition?: boolean;
+  dispatchApiBase?: string;
+  customFetch?: (input: string, init?: RequestInit) => Promise<Response>;
+  isTenantMode?: boolean;
   onToggleCollecting: () => Promise<void> | void;
   onDetectPcLocation: () => Promise<boolean>;
   onUpdateMinCoins: (minCoins: number) => Promise<void>;
@@ -59,6 +62,9 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   externalBridge,
   probingProxy,
   isMasterEdition = true,
+  dispatchApiBase = '/api/admin/dispatch',
+  customFetch = apiFetch,
+  isTenantMode = false,
   onToggleCollecting,
   onDetectPcLocation,
   onUpdateMinCoins,
@@ -114,8 +120,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     if (!isMasterEdition) return;
     setLoadingDispatch(true);
     try {
-      if (syncFirst) {
-        await apiFetch('/api/admin/dispatch/sync-from-collector', { method: 'POST' }).catch(() => {});
+      if (syncFirst && !isTenantMode) {
+        await customFetch(`${dispatchApiBase}/sync-from-collector`, { method: 'POST' }).catch(() => {});
       }
       const qs = new URLSearchParams({ bucket: 'public_pool', page: '1', pageSize: '30' });
       if (poolQualFilter) qs.set('qualification', poolQualFilter);
@@ -123,8 +129,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       if (poolSearch.trim()) qs.set('search', poolSearch.trim());
 
       const [empRes, poolRes] = await Promise.all([
-        apiFetch('/api/admin/dispatch/employees'),
-        apiFetch(`/api/admin/dispatch/streamers?${qs.toString()}`),
+        customFetch(`${dispatchApiBase}/employees`),
+        customFetch(`${dispatchApiBase}/streamers?${qs.toString()}`),
       ]);
       if (empRes.ok) {
         const empData = await empRes.json();
@@ -148,7 +154,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     } finally {
       setLoadingDispatch(false);
     }
-  }, [isMasterEdition, poolQualFilter, poolRegionFilter, poolSearch]);
+  }, [isMasterEdition, isTenantMode, dispatchApiBase, customFetch, poolQualFilter, poolRegionFilter, poolSearch]);
 
   useEffect(() => {
     void loadHomepageDispatchData(false);
@@ -217,9 +223,14 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   };
 
   const handleResetAllData = async () => {
+    if (isTenantMode) {
+      onNotify('子后台无权执行全局清空重置操作');
+      setConfirmReset(false);
+      return;
+    }
     setResetting(true);
     try {
-      const res = await apiFetch('/api/collector/reset', { method: 'POST' });
+      const res = await customFetch('/api/collector/reset', { method: 'POST' });
       const data = await res.json();
       if (res.ok) {
         setConfirmReset(false);
@@ -274,7 +285,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     }
     setCreatingEmp(true);
     try {
-      const res = await apiFetch('/api/admin/dispatch/employees', {
+      const res = await customFetch(`${dispatchApiBase}/employees`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -299,7 +310,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   };
 
   const handleToggleEmpStatus = async (emp: EmployeeAccount) => {
-    const res = await apiFetch(`/api/admin/dispatch/employees/${emp.id}/status`, {
+    const res = await customFetch(`${dispatchApiBase}/employees/${emp.id}/status`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ isActive: !emp.isActive }),
@@ -318,7 +329,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       onNotify('请输入新密码');
       return;
     }
-    const res = await apiFetch(`/api/admin/dispatch/employees/${emp.id}/reset-password`, {
+    const res = await customFetch(`${dispatchApiBase}/employees/${emp.id}/reset-password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ newPassword: resetPwdValue.trim() }),
@@ -344,7 +355,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     }
     setAssignBusy(true);
     try {
-      const res = await apiFetch('/api/admin/dispatch/assign/manual', {
+      const res = await customFetch(`${dispatchApiBase}/assign/manual`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -372,7 +383,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     }
     setAssignBusy(true);
     try {
-      const res = await apiFetch('/api/admin/dispatch/assign/round-robin', {
+      const res = await customFetch(`${dispatchApiBase}/assign/round-robin`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ singleBatchCount: count }),

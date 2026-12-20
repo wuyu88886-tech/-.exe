@@ -16,6 +16,9 @@ import {
   ExternalLink,
   ShieldAlert,
   AlertTriangle,
+  Monitor,
+  Filter,
+  Share2,
 } from 'lucide-react';
 import { getTenantToken, setTenantToken } from '../authClient';
 import type {
@@ -24,8 +27,13 @@ import type {
   TaskAuthorizationResult,
   TenantTaskItem,
 } from '../saasTypes';
+import type { AuthUser } from '../dispatchTypes';
+import type { CollectorConfig } from '../types';
+import { WorkbenchView } from './WorkbenchView';
+import { CollectedStreamersView } from './CollectedStreamersView';
+import { AdminDispatchView } from './AdminDispatchView';
 
-type TenantTab = 'tasks' | 'streamers' | 'notifications' | 'profile' | 'security';
+type TenantTab = 'workbench' | 'library' | 'dispatch' | 'tasks' | 'streamers' | 'notifications' | 'profile' | 'security';
 
 interface TenantPortalViewProps {
   currentPath?: string;
@@ -92,7 +100,7 @@ export const TenantPortalView: React.FC<TenantPortalViewProps> = ({
   const [tenant, setTenant] = useState<SaasTenantSummary | null>(null);
   const [authInfo, setAuthInfo] = useState<TaskAuthorizationResult | null>(null);
   const [checkingSession, setCheckingSession] = useState<boolean>(() => Boolean(getTenantToken()));
-  const [tab, setTab] = useState<TenantTab>('tasks');
+  const [tab, setTab] = useState<TenantTab>('workbench');
 
   // Login state
   const [username, setUsername] = useState('');
@@ -104,6 +112,14 @@ export const TenantPortalView: React.FC<TenantPortalViewProps> = ({
   const [tasks, setTasks] = useState<TenantTaskItem[]>([]);
   const [streamers, setStreamers] = useState<TenantStreamerRow[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [tenantStats, setTenantStats] = useState({
+    totalStreamersCount: 0,
+    dispatchPoolCount: 0,
+    standardInvitableCount: 0,
+    advancedInvitableCount: 0,
+    pendingVerifyCount: 0,
+  });
+  const [libraryRefreshTick, setLibraryRefreshTick] = useState(0);
   const [loadingData, setLoadingData] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -163,12 +179,13 @@ export const TenantPortalView: React.FC<TenantPortalViewProps> = ({
     setLoadingData(true);
     setLoadError(null);
     try {
-      const [profileRes, authRes, taskRes, streamerRes, notifRes] = await Promise.all([
+      const [profileRes, authRes, taskRes, streamerRes, notifRes, summaryRes] = await Promise.all([
         tenantFetch('/api/tenant/auth/profile'),
         tenantFetch('/api/tenant/tasks/authorization'),
         tenantFetch('/api/tenant/tasks'),
         tenantFetch('/api/tenant/streamers?limit=200'),
         tenantFetch('/api/tenant/notifications?limit=60'),
+        tenantFetch('/api/tenant/collector/summary'),
       ]);
 
       if (profileRes.ok) {
@@ -191,6 +208,16 @@ export const TenantPortalView: React.FC<TenantPortalViewProps> = ({
       }
       if (notifRes.ok) {
         setNotifications(((await notifRes.json()).items || []) as NotificationItem[]);
+      }
+      if (summaryRes.ok) {
+        const sd = await summaryRes.json();
+        setTenantStats({
+          totalStreamersCount: Number(sd.totalStreamersCount || 0),
+          dispatchPoolCount: Number(sd.dispatchPoolCount || 0),
+          standardInvitableCount: Number(sd.standardInvitableCount || 0),
+          advancedInvitableCount: Number(sd.advancedInvitableCount || 0),
+          pendingVerifyCount: Number(sd.pendingVerifyCount || 0),
+        });
       }
     } catch {
       setLoadError('网络连接异常，请检查网络后点击右上角刷新重试');
@@ -608,9 +635,12 @@ export const TenantPortalView: React.FC<TenantPortalViewProps> = ({
           </section>
         )}
 
-        {/* 精简导航栏（仅保留业务功能与个人资料，无任何订阅/套餐/续费/平台管理入口） */}
+        {/* 完整业务导航栏（严格不含授权订阅、套餐、卡密、续费、租户管理与全局配置） */}
         <nav className="flex flex-wrap items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-1.5 text-xs">
           {[
+            { id: 'workbench', label: '外置采集台', icon: Monitor },
+            { id: 'library', label: '主播筛选库', icon: Filter },
+            { id: 'dispatch', label: '分配控制台', icon: Share2 },
             { id: 'tasks', label: '采集任务', icon: Play },
             { id: 'streamers', label: `主播数据 (${streamers.length})`, icon: Users },
             {
@@ -638,6 +668,123 @@ export const TenantPortalView: React.FC<TenantPortalViewProps> = ({
             );
           })}
         </nav>
+
+        {/* 0A. 外置采集台（租户模式） */}
+        {tab === 'workbench' && (
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <WorkbenchView
+              config={{
+                region: 'AUTO',
+                minCoins: 0,
+                batchSize: 30,
+                maxVerifyPerHour: 120,
+                maxVerifyPerDay: 600,
+                sourceMode: 'external_bridge',
+                browserMode: 'external_chrome',
+                autoScroll: true,
+                autoVerify: false,
+                targetCountry: 'AUTO',
+                strictCountryMatch: false,
+                requireLive: false,
+                includePotential: true,
+              } as unknown as CollectorConfig}
+              totalStreamersCount={tenantStats.totalStreamersCount}
+              pendingVerifyCount={tenantStats.pendingVerifyCount}
+              standardInvitableCount={tenantStats.standardInvitableCount}
+              advancedInvitableCount={tenantStats.advancedInvitableCount}
+              dispatchPoolCount={tenantStats.dispatchPoolCount}
+              isCollecting={tasks.some((t) => t.status === 'running')}
+              externalBridge={null}
+              probingProxy={false}
+              isMasterEdition={true}
+              dispatchApiBase="/api/tenant/dispatch"
+              customFetch={tenantFetch}
+              isTenantMode={true}
+              onToggleCollecting={() => setTab('tasks')}
+              onDetectPcLocation={async () => {
+                showToast('请在外置浏览器插件点击「校准同步」获取出口地区');
+                return false;
+              }}
+              onUpdateMinCoins={async () => {
+                showToast('可在「采集任务」中设置最低今日钻石门槛');
+              }}
+              onUnfreezeQueue={async () => {
+                showToast('已刷新本账号任务状态');
+                await loadPortalData();
+              }}
+              onRefreshSummary={async () => {
+                await loadPortalData();
+              }}
+              onNavigateTab={(target) => {
+                if (target === 'streamers') setTab('library');
+                else if (target === 'dispatch') setTab('dispatch');
+                else setTab('workbench');
+              }}
+              onNotify={showToast}
+            />
+          </div>
+        )}
+
+        {/* 0B. 主播筛选库（租户隔离模式） */}
+        {tab === 'library' && (
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden min-h-[540px]">
+            <CollectedStreamersView
+              totalStreamersHint={tenantStats.totalStreamersCount + libraryRefreshTick}
+              verifyQueueLength={0}
+              customFetch={tenantFetch}
+              streamersEndpoint="/api/tenant/collector/streamers"
+              isTenantMode={true}
+              onVerifySelected={async () => {
+                showToast('当前租户主播已入本账号公海池，请前往「分配控制台」分配');
+              }}
+              onDeleteSelected={async () => {
+                showToast('租户工作台不支持批量物理删除，可在分配控制台回收管理');
+              }}
+              onImportHandles={async (handles) => {
+                const res = await tenantFetch('/api/tenant/collector/manual-import', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ handles }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                  showToast(data.error || '导入失败');
+                  return;
+                }
+                showToast(`已导入 ${data.addedCount || 0} 名主播到本账号主播池`);
+                setLibraryRefreshTick((v) => v + 1);
+                await loadPortalData();
+              }}
+              onNotify={showToast}
+            />
+          </div>
+        )}
+
+        {/* 0C. 分配控制台（租户隔离模式） */}
+        {tab === 'dispatch' && (
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden min-h-[600px]">
+            <AdminDispatchView
+              currentAdmin={
+                {
+                  id: tenant.id,
+                  username: tenant.username,
+                  displayName: shownName,
+                  role: 'admin',
+                  isActive: tenant.status === 'ACTIVE',
+                  createdAtMs: tenant.createdAt || Date.now(),
+                  avatarUrl: tenant.avatarUrl,
+                } as AuthUser
+              }
+              apiBasePath="/api/tenant/dispatch"
+              customFetch={tenantFetch}
+              isTenantMode={true}
+              onNotify={showToast}
+              onOpenStaffPortalPreview={() => {
+                window.location.href = '/mobile';
+              }}
+            />
+          </div>
+        )}
 
         {/* 1. 采集任务 */}
         {tab === 'tasks' && (

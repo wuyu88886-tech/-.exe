@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('glDesktop', {
   detectBrowser: () => ipcRenderer.invoke('gl:detect-browser'),
   selectBrowserFile: () => ipcRenderer.invoke('gl:select-browser-file'),
   openUserDataDir: () => ipcRenderer.invoke('gl:open-user-data-dir'),
+  exportDiagnostics: () => ipcRenderer.invoke('gl:export-diagnostics'),
   getLicenseSnapshot: () => ipcRenderer.invoke('gl:get-license-snapshot'),
   syncLicenseNow: () => ipcRenderer.invoke('gl:sync-license-now'),
   exportUserscript: () => ipcRenderer.invoke('gl:export-userscript'),

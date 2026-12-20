@@ -28475,6 +28475,26 @@ var init_dispatchDb = __esm({
         if (!empCols.some((c) => c.name === "avatar_url")) {
           this.db.exec(`ALTER TABLE employees ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''`);
         }
+        if (!empCols.some((c) => c.name === "tenant_id")) {
+          this.db.exec(`ALTER TABLE employees ADD COLUMN tenant_id INTEGER NOT NULL DEFAULT 0`);
+        }
+        if (!cols.some((c) => c.name === "tenant_id")) {
+          this.db.exec(`ALTER TABLE streamer_assignments ADD COLUMN tenant_id INTEGER NOT NULL DEFAULT 0`);
+        }
+        const dlCols = this.db.prepare(`PRAGMA table_info(dispatch_logs)`).all();
+        if (!dlCols.some((c) => c.name === "tenant_id")) {
+          this.db.exec(`ALTER TABLE dispatch_logs ADD COLUMN tenant_id INTEGER NOT NULL DEFAULT 0`);
+        }
+        const eolCols = this.db.prepare(`PRAGMA table_info(employee_operation_logs)`).all();
+        if (!eolCols.some((c) => c.name === "tenant_id")) {
+          this.db.exec(`ALTER TABLE employee_operation_logs ADD COLUMN tenant_id INTEGER NOT NULL DEFAULT 0`);
+        }
+        this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_emp_tenant ON employees(tenant_id);
+      CREATE INDEX IF NOT EXISTS idx_sa_tenant ON streamer_assignments(tenant_id);
+      CREATE INDEX IF NOT EXISTS idx_dl_tenant ON dispatch_logs(tenant_id);
+      CREATE INDEX IF NOT EXISTS idx_eol_tenant ON employee_operation_logs(tenant_id);
+    `);
         const now = Date.now();
         const existingAdmins = this.db.prepare(`SELECT id, username, is_active FROM employees WHERE role = 'admin' ORDER BY id ASC`).all();
         if (existingAdmins.length === 0) {
@@ -28545,16 +28565,18 @@ var init_dispatchDb = __esm({
           ).run(DEFAULT_INVITE_SCRIPT);
         })();
       }
-      getInviteScriptTemplate() {
-        const row = this.db.prepare(`SELECT value FROM dispatch_settings WHERE key = 'invite_script_template'`).get();
+      getInviteScriptTemplate(tenantId = 0) {
+        const key = tenantId > 0 ? `invite_script_template:t${tenantId}` : "invite_script_template";
+        const row = this.db.prepare(`SELECT value FROM dispatch_settings WHERE key = ?`).get(key);
         return row?.value || DEFAULT_INVITE_SCRIPT;
       }
-      updateInviteScriptTemplate(template) {
+      updateInviteScriptTemplate(template, tenantId = 0) {
+        const key = tenantId > 0 ? `invite_script_template:t${tenantId}` : "invite_script_template";
         const clean = (template || "").trim() || DEFAULT_INVITE_SCRIPT;
         this.db.prepare(
-          `INSERT INTO dispatch_settings (key, value) VALUES ('invite_script_template', ?)
+          `INSERT INTO dispatch_settings (key, value) VALUES (?, ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value`
-        ).run(clean);
+        ).run(key, clean);
         return clean;
       }
       // ==================== 登录鉴权与会话管理 ====================
@@ -28683,6 +28705,7 @@ var init_dispatchDb = __esm({
       }
       // ==================== 员工账号管理 (Admin) ====================
       createEmployee(params) {
+        const tenantId = Math.max(0, Math.floor(Number(params.tenantId) || 0));
         const username = (params.username || "").trim();
         const displayName = (params.displayName || "").trim() || username;
         const password = (params.password || "").trim();
@@ -28697,48 +28720,48 @@ var init_dispatchDb = __esm({
           throw new Error(`\u8D26\u53F7 "${username}" \u5DF2\u5B58\u5728\uFF0C\u8BF7\u66F4\u6362\u5176\u4ED6\u767B\u5F55\u540D`);
         }
         const minCursorRow = this.db.prepare(
-          `SELECT MIN(round_robin_cursor) AS min_c FROM employees WHERE role = 'staff' AND is_active = 1`
-        ).get();
+          `SELECT MIN(round_robin_cursor) AS min_c FROM employees WHERE role = 'staff' AND is_active = 1 AND tenant_id = ?`
+        ).get(tenantId);
         const initialCursor = minCursorRow?.min_c ?? 0;
         const now = Date.now();
         const res = this.db.prepare(
-          `INSERT INTO employees (username, display_name, password_hash, role, is_active, round_robin_cursor, created_at_ms, updated_at_ms)
-         VALUES (?, ?, ?, 'staff', 1, ?, ?, ?)`
-        ).run(username, displayName, hashPassword(password), initialCursor, now, now);
-        const list = this.listEmployeesWithStats();
+          `INSERT INTO employees (username, display_name, password_hash, role, is_active, round_robin_cursor, tenant_id, created_at_ms, updated_at_ms)
+         VALUES (?, ?, ?, 'staff', 1, ?, ?, ?, ?)`
+        ).run(username, displayName, hashPassword(password), initialCursor, tenantId, now, now);
+        const list = this.listEmployeesWithStats(tenantId);
         const created = list.find((e) => e.id === Number(res.lastInsertRowid));
         if (!created) throw new Error("\u521B\u5EFA\u5458\u5DE5\u5931\u8D25");
         return created;
       }
-      setEmployeeActive(employeeId, isActive) {
-        const target = this.db.prepare(`SELECT id, role FROM employees WHERE id = ?`).get(employeeId);
-        if (!target) throw new Error("\u5458\u5DE5\u4E0D\u5B58\u5728");
+      setEmployeeActive(employeeId, isActive, tenantId = 0) {
+        const target = this.db.prepare(`SELECT id, role, tenant_id FROM employees WHERE id = ? AND tenant_id = ?`).get(employeeId, tenantId);
+        if (!target) throw new Error("\u5458\u5DE5\u4E0D\u5B58\u5728\u6216\u65E0\u6743\u64CD\u4F5C\u8BE5\u8D26\u53F7");
         if (target.role === "admin") throw new Error("\u4E0D\u80FD\u7981\u7528\u603B\u7BA1\u7406\u5458\u8D26\u53F7");
         const now = Date.now();
-        this.db.prepare(`UPDATE employees SET is_active = ?, updated_at_ms = ? WHERE id = ?`).run(isActive ? 1 : 0, now, employeeId);
+        this.db.prepare(`UPDATE employees SET is_active = ?, updated_at_ms = ? WHERE id = ? AND tenant_id = ?`).run(isActive ? 1 : 0, now, employeeId, tenantId);
         if (!isActive) {
           this.db.prepare(`DELETE FROM auth_sessions WHERE user_id = ?`).run(employeeId);
         }
       }
-      resetEmployeePassword(employeeId, newPassword) {
+      resetEmployeePassword(employeeId, newPassword, tenantId = 0) {
         const cleanPwd = (newPassword || "").trim();
         if (cleanPwd.length < 4) {
           throw new Error("\u91CD\u7F6E\u5BC6\u7801\u957F\u5EA6\u81F3\u5C11\u4E3A 4 \u4F4D");
         }
-        const target = this.db.prepare(`SELECT id, role FROM employees WHERE id = ?`).get(employeeId);
-        if (!target) throw new Error("\u5458\u5DE5\u4E0D\u5B58\u5728");
+        const target = this.db.prepare(`SELECT id, role FROM employees WHERE id = ? AND tenant_id = ?`).get(employeeId, tenantId);
+        if (!target) throw new Error("\u5458\u5DE5\u4E0D\u5B58\u5728\u6216\u65E0\u6743\u64CD\u4F5C\u8BE5\u8D26\u53F7");
         const now = Date.now();
-        this.db.prepare(`UPDATE employees SET password_hash = ?, updated_at_ms = ? WHERE id = ?`).run(hashPassword(cleanPwd), now, employeeId);
+        this.db.prepare(`UPDATE employees SET password_hash = ?, updated_at_ms = ? WHERE id = ? AND tenant_id = ?`).run(hashPassword(cleanPwd), now, employeeId, tenantId);
         if (target.role === "staff") {
           this.db.prepare(`DELETE FROM auth_sessions WHERE user_id = ?`).run(employeeId);
         }
       }
-      updateEmployeeDisplayName(employeeId, displayName) {
+      updateEmployeeDisplayName(employeeId, displayName, tenantId = 0) {
         const clean = (displayName || "").trim();
         if (!clean) throw new Error("\u5458\u5DE5\u59D3\u540D\u4E0D\u80FD\u4E3A\u7A7A");
-        this.db.prepare(`UPDATE employees SET display_name = ?, updated_at_ms = ? WHERE id = ?`).run(clean, Date.now(), employeeId);
+        this.db.prepare(`UPDATE employees SET display_name = ?, updated_at_ms = ? WHERE id = ? AND tenant_id = ?`).run(clean, Date.now(), employeeId, tenantId);
       }
-      listEmployeesWithStats() {
+      listEmployeesWithStats(tenantId = 0) {
         const rows = this.db.prepare(
           `SELECT
            e.id,
@@ -28754,11 +28777,11 @@ var init_dispatchDb = __esm({
            SUM(CASE WHEN sa.dispatch_status = 'invite_success' THEN 1 ELSE 0 END) AS success_count,
            SUM(CASE WHEN sa.dispatch_status = 'invite_failed' THEN 1 ELSE 0 END) AS failed_count
          FROM employees e
-         LEFT JOIN streamer_assignments sa ON sa.assigned_employee_id = e.id
-         WHERE e.role = 'staff'
+         LEFT JOIN streamer_assignments sa ON sa.assigned_employee_id = e.id AND sa.tenant_id = e.tenant_id
+         WHERE e.role = 'staff' AND e.tenant_id = ?
          GROUP BY e.id
          ORDER BY e.is_active DESC, e.id ASC`
-        ).all();
+        ).all(tenantId);
         return rows.map((r) => {
           const assignedCount = Number(r.assigned_count || 0);
           const successCount = Number(r.success_count || 0);
@@ -28792,12 +28815,16 @@ var init_dispatchDb = __esm({
         const rawCountry = (rec.country || "").trim();
         const normalizedRegion = rawRegion && rawRegion !== "AUTO" ? rawRegion : rawCountry && rawCountry !== "AUTO" ? rawCountry : "";
         const normalizedCountry = rawCountry && rawCountry !== "AUTO" ? rawCountry.replace(/\+$/, "").trim() : normalizedRegion ? normalizedRegion.replace(/\+$/, "").trim() : "";
-        const existing = this.db.prepare(`SELECT id FROM streamer_assignments WHERE lower(streamer_uid) = lower(?) LIMIT 1`).get(uid);
+        const tenantId = Math.max(0, Math.floor(Number(rec.tenantId) || 0));
+        const existing = this.db.prepare(`SELECT id, tenant_id FROM streamer_assignments WHERE lower(streamer_uid) = lower(?) LIMIT 1`).get(uid);
         const safeCoins = Math.max(0, Number(rec.coins || 0), Number(rec.todayDiamonds || 0));
         const safeTodayDiamonds = Math.max(0, Number(rec.todayDiamonds ?? safeCoins) || 0);
         const safeTodayEarnings = Math.max(0, Number(rec.todayEarnings || 0) || 0);
         const safeTodayRevenue = Math.max(0, Number(rec.todayRevenue || 0) || 0);
         if (existing) {
+          if (Number(existing.tenant_id || 0) !== tenantId) {
+            return false;
+          }
           this.db.prepare(
             `UPDATE streamer_assignments
            SET nickname = CASE WHEN ? != '' THEN ? ELSE nickname END,
@@ -28813,7 +28840,7 @@ var init_dispatchDb = __esm({
                invite_qualification = CASE WHEN ? = 'advanced_invitable' THEN 'advanced_invitable' ELSE invite_qualification END,
                verify_note = CASE WHEN ? != '' THEN ? ELSE verify_note END,
                updated_at_ms = ?
-           WHERE id = ?`
+           WHERE id = ? AND tenant_id = ?`
           ).run(
             rec.nickname || "",
             rec.nickname || "",
@@ -28832,7 +28859,8 @@ var init_dispatchDb = __esm({
             rec.statusNote || "",
             rec.statusNote || "",
             now,
-            existing.id
+            existing.id,
+            tenantId
           );
           return false;
         }
@@ -28843,8 +28871,8 @@ var init_dispatchDb = __esm({
            today_diamonds, today_earnings, today_revenue,
            sessions_30d, hours_30d, invite_qualification, verify_note, dispatch_status,
            assigned_employee_id, assigned_by_id, assigned_by_name, assigned_at_ms,
-           recycle_count, staff_remark, entered_pool_at_ms, updated_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_assign', NULL, NULL, '', NULL, 0, '', ?, ?)`
+           recycle_count, staff_remark, tenant_id, entered_pool_at_ms, updated_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_assign', NULL, NULL, '', NULL, 0, '', ?, ?, ?)`
         ).run(
           uid,
           rec.nickname || uid,
@@ -28859,6 +28887,7 @@ var init_dispatchDb = __esm({
           rec.hours30d ?? null,
           qualification,
           rec.statusNote || defaultNote,
+          tenantId,
           now,
           now
         );
@@ -28972,10 +29001,11 @@ var init_dispatchDb = __esm({
         };
       }
       queryAdminStreamers(params) {
+        const tenantId = Math.max(0, Math.floor(Number(params.tenantId) || 0));
         const page = Math.max(1, Number(params.page) || 1);
         const pageSize = Math.min(200, Math.max(10, Number(params.pageSize) || 50));
-        const clauses = ["1=1"];
-        const bindArgs = [];
+        const clauses = ["sa.tenant_id = ?"];
+        const bindArgs = [tenantId];
         if (params.bucket === "public_pool") {
           clauses.push(
             `sa.assigned_employee_id IS NULL AND sa.dispatch_status IN ('pending_assign', 'recycled')`
@@ -29027,11 +29057,11 @@ var init_dispatchDb = __esm({
          LIMIT ? OFFSET ?`
         ).all(...bindArgs, pageSize, offset);
         const regionFacetRows = this.db.prepare(
-          `SELECT DISTINCT region AS val FROM streamer_assignments WHERE region != '' AND region != 'AUTO' ORDER BY region ASC`
-        ).all();
+          `SELECT DISTINCT region AS val FROM streamer_assignments WHERE tenant_id = ? AND region != '' AND region != 'AUTO' ORDER BY region ASC`
+        ).all(tenantId);
         const countryFacetRows = this.db.prepare(
-          `SELECT DISTINCT country AS val FROM streamer_assignments WHERE country != '' AND country != 'AUTO' ORDER BY country ASC`
-        ).all();
+          `SELECT DISTINCT country AS val FROM streamer_assignments WHERE tenant_id = ? AND country != '' AND country != 'AUTO' ORDER BY country ASC`
+        ).all(tenantId);
         return {
           items: rows.map((r) => this.mapAssignmentRow(r)),
           total,
@@ -29045,13 +29075,14 @@ var init_dispatchDb = __esm({
         };
       }
       manualAssignStreamers(params) {
+        const tenantId = Math.max(0, Math.floor(Number(params.tenantId) || 0));
         const { assignmentIds, targetEmployeeId, operator } = params;
         if (!assignmentIds || assignmentIds.length === 0) {
           throw new Error("\u8BF7\u5148\u52FE\u9009\u81F3\u5C11\u4E00\u540D\u5F85\u5206\u914D\u4E3B\u64AD");
         }
-        const emp = this.db.prepare(`SELECT id, username, display_name, role, is_active FROM employees WHERE id = ?`).get(targetEmployeeId);
+        const emp = this.db.prepare(`SELECT id, username, display_name, role, is_active FROM employees WHERE id = ? AND tenant_id = ?`).get(targetEmployeeId, tenantId);
         if (!emp || emp.role !== "staff") {
-          throw new Error("\u76EE\u6807\u5458\u5DE5\u4E0D\u5B58\u5728");
+          throw new Error("\u76EE\u6807\u5458\u5DE5\u4E0D\u5B58\u5728\u6216\u4E0D\u5C5E\u4E8E\u5F53\u524D\u8D26\u53F7");
         }
         if (emp.is_active !== 1) {
           throw new Error(`\u5458\u5DE5 "${emp.display_name}" \u5DF2\u88AB\u7981\u7528\uFF0C\u65E0\u6CD5\u5206\u914D\u4E3B\u64AD`);
@@ -29064,7 +29095,7 @@ var init_dispatchDb = __esm({
         let assignedCount = 0;
         const tx = this.db.transaction(() => {
           const selectStmt = this.db.prepare(
-            `SELECT id, streamer_uid, assigned_employee_id FROM streamer_assignments WHERE id = ?`
+            `SELECT id, streamer_uid, assigned_employee_id FROM streamer_assignments WHERE id = ? AND tenant_id = ?`
           );
           const updateStmt = this.db.prepare(
             `UPDATE streamer_assignments
@@ -29074,18 +29105,18 @@ var init_dispatchDb = __esm({
              assigned_by_name = ?,
              assigned_at_ms = ?,
              updated_at_ms = ?
-         WHERE id = ?`
+         WHERE id = ? AND tenant_id = ?`
           );
           const insertLogStmt = this.db.prepare(
             `INSERT INTO dispatch_logs (
            streamer_uid, action_type, operator_id, operator_name,
-           target_employee_id, target_employee_name, batch_id, created_at_ms, created_time_text
-         ) VALUES (?, 'manual_assign', ?, ?, ?, ?, ?, ?, ?)`
+           target_employee_id, target_employee_name, batch_id, tenant_id, created_at_ms, created_time_text
+         ) VALUES (?, 'manual_assign', ?, ?, ?, ?, ?, ?, ?, ?)`
           );
           for (const id of assignmentIds) {
-            const row = selectStmt.get(Number(id));
+            const row = selectStmt.get(Number(id), tenantId);
             if (!row || row.assigned_employee_id !== null) continue;
-            updateStmt.run(emp.id, operator.id, operatorLabel, now, now, row.id);
+            updateStmt.run(emp.id, operator.id, operatorLabel, now, now, row.id, tenantId);
             insertLogStmt.run(
               row.streamer_uid,
               operator.id,
@@ -29093,6 +29124,7 @@ var init_dispatchDb = __esm({
               emp.id,
               targetLabel,
               batchId,
+              tenantId,
               now,
               timeText
             );
@@ -29106,6 +29138,7 @@ var init_dispatchDb = __esm({
         return { assignedCount, targetEmployeeName: targetLabel };
       }
       autoRoundRobinAssign(params) {
+        const tenantId = Math.max(0, Math.floor(Number(params.tenantId) || 0));
         const count = Math.min(500, Math.max(1, Math.floor(Number(params.singleBatchCount) || 0)));
         if (count <= 0) {
           throw new Error("\u8BF7\u8F93\u5165\u5927\u4E8E 0 \u7684\u5355\u6B21\u5206\u914D\u6570\u91CF");
@@ -29113,9 +29146,9 @@ var init_dispatchDb = __esm({
         let activeStaff = this.db.prepare(
           `SELECT id, username, display_name, round_robin_cursor
          FROM employees
-         WHERE role = 'staff' AND is_active = 1
+         WHERE role = 'staff' AND is_active = 1 AND tenant_id = ?
          ORDER BY round_robin_cursor ASC, id ASC`
-        ).all();
+        ).all(tenantId);
         if (params.employeeIds && params.employeeIds.length > 0) {
           const allowed = new Set(params.employeeIds.map(Number));
           activeStaff = activeStaff.filter((s) => allowed.has(s.id));
@@ -29126,11 +29159,12 @@ var init_dispatchDb = __esm({
         const availableStreamers = this.db.prepare(
           `SELECT id, streamer_uid
          FROM streamer_assignments
-         WHERE assigned_employee_id IS NULL
+         WHERE tenant_id = ?
+           AND assigned_employee_id IS NULL
            AND dispatch_status IN ('pending_assign', 'recycled')
          ORDER BY entered_pool_at_ms ASC, id ASC
          LIMIT ?`
-        ).all(count);
+        ).all(tenantId, count);
         if (availableStreamers.length === 0) {
           throw new Error("\u516C\u5171\u4E3B\u64AD\u6C60\u5F53\u524D\u6682\u65E0\u5F85\u5206\u914D\u7684\u53EF\u9080\u8BF7\u4E3B\u64AD");
         }
@@ -29149,23 +29183,23 @@ var init_dispatchDb = __esm({
              assigned_by_name = ?,
              assigned_at_ms = ?,
              updated_at_ms = ?
-         WHERE id = ?`
+         WHERE id = ? AND tenant_id = ?`
           );
           const bumpCursorStmt = this.db.prepare(
-            `UPDATE employees SET round_robin_cursor = round_robin_cursor + 1, updated_at_ms = ? WHERE id = ?`
+            `UPDATE employees SET round_robin_cursor = round_robin_cursor + 1, updated_at_ms = ? WHERE id = ? AND tenant_id = ?`
           );
           const insertLogStmt = this.db.prepare(
             `INSERT INTO dispatch_logs (
            streamer_uid, action_type, operator_id, operator_name,
-           target_employee_id, target_employee_name, batch_id, created_at_ms, created_time_text
-         ) VALUES (?, 'round_robin_assign', ?, ?, ?, ?, ?, ?, ?)`
+           target_employee_id, target_employee_name, batch_id, tenant_id, created_at_ms, created_time_text
+         ) VALUES (?, 'round_robin_assign', ?, ?, ?, ?, ?, ?, ?, ?)`
           );
           for (let i = 0; i < availableStreamers.length; i++) {
             const streamer = availableStreamers[i];
             const staff = activeStaff[i % activeStaff.length];
             const targetLabel = `${staff.display_name} (${staff.username})`;
-            updateStmt.run(staff.id, params.operator.id, operatorLabel, now, now, streamer.id);
-            bumpCursorStmt.run(now, staff.id);
+            updateStmt.run(staff.id, params.operator.id, operatorLabel, now, now, streamer.id, tenantId);
+            bumpCursorStmt.run(now, staff.id, tenantId);
             insertLogStmt.run(
               streamer.streamer_uid,
               params.operator.id,
@@ -29173,6 +29207,7 @@ var init_dispatchDb = __esm({
               staff.id,
               targetLabel,
               batchId,
+              tenantId,
               now,
               timeText
             );
@@ -29191,6 +29226,7 @@ var init_dispatchDb = __esm({
         };
       }
       recycleStreamersToPublicPool(params) {
+        const tenantId = Math.max(0, Math.floor(Number(params.tenantId) || 0));
         const { assignmentIds, operator } = params;
         if (!assignmentIds || assignmentIds.length === 0) {
           throw new Error("\u8BF7\u9009\u62E9\u8981\u56DE\u6536\u7684\u4E3B\u64AD");
@@ -29205,7 +29241,7 @@ var init_dispatchDb = __esm({
             `SELECT sa.id, sa.streamer_uid, sa.assigned_employee_id, e.display_name, e.username
          FROM streamer_assignments sa
          LEFT JOIN employees e ON e.id = sa.assigned_employee_id
-         WHERE sa.id = ?`
+         WHERE sa.id = ? AND sa.tenant_id = ?`
           );
           const recycleStmt = this.db.prepare(
             `UPDATE streamer_assignments
@@ -29214,19 +29250,19 @@ var init_dispatchDb = __esm({
              contacted_at_ms = NULL,
              recycle_count = recycle_count + 1,
              updated_at_ms = ?
-         WHERE id = ?`
+         WHERE id = ? AND tenant_id = ?`
           );
           const insertLogStmt = this.db.prepare(
             `INSERT INTO dispatch_logs (
            streamer_uid, action_type, operator_id, operator_name,
-           target_employee_id, target_employee_name, batch_id, created_at_ms, created_time_text
-         ) VALUES (?, 'recycle', ?, ?, ?, ?, ?, ?, ?)`
+           target_employee_id, target_employee_name, batch_id, tenant_id, created_at_ms, created_time_text
+         ) VALUES (?, 'recycle', ?, ?, ?, ?, ?, ?, ?, ?)`
           );
           for (const id of assignmentIds) {
-            const row = getStmt.get(Number(id));
+            const row = getStmt.get(Number(id), tenantId);
             if (!row || row.assigned_employee_id === null) continue;
             const prevOwner = row.display_name ? `\u6536\u56DE\u81EA ${row.display_name} (${row.username}) \u2192 \u653E\u56DE\u516C\u5171\u6C60` : "\u6536\u56DE\u653E\u56DE\u516C\u5171\u6C60";
-            recycleStmt.run(now, row.id);
+            recycleStmt.run(now, row.id, tenantId);
             insertLogStmt.run(
               row.streamer_uid,
               operator.id,
@@ -29234,6 +29270,7 @@ var init_dispatchDb = __esm({
               row.assigned_employee_id,
               prevOwner,
               batchId,
+              tenantId,
               now,
               timeText
             );
@@ -29247,12 +29284,13 @@ var init_dispatchDb = __esm({
         return { recycledCount };
       }
       // ==================== 分配日志、操作日志与业绩看板 (Admin) ====================
-      getOverviewSummary() {
+      getOverviewSummary(tenantId = 0) {
         const statusCounts = this.db.prepare(
           `SELECT dispatch_status, COUNT(*) AS cnt
          FROM streamer_assignments
+         WHERE tenant_id = ?
          GROUP BY dispatch_status`
-        ).all();
+        ).all(tenantId);
         const map = /* @__PURE__ */ new Map();
         let totalPoolStreamers = 0;
         for (const r of statusCounts) {
@@ -29267,15 +29305,16 @@ var init_dispatchDb = __esm({
            COUNT(*) AS total_emp,
            SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS active_emp
          FROM employees
-         WHERE role = 'staff'`
-        ).get();
+         WHERE role = 'staff' AND tenant_id = ?`
+        ).get(tenantId);
         const qualCounts = this.db.prepare(
           `SELECT invite_qualification, COUNT(*) AS cnt
          FROM streamer_assignments
-         WHERE assigned_employee_id IS NULL
+         WHERE tenant_id = ?
+           AND assigned_employee_id IS NULL
            AND dispatch_status IN ('pending_assign', 'recycled')
          GROUP BY invite_qualification`
-        ).all();
+        ).all(tenantId);
         let standardInvitablePoolCount = 0;
         let advancedInvitablePoolCount = 0;
         for (const q of qualCounts) {
@@ -29298,10 +29337,10 @@ var init_dispatchDb = __esm({
           totalPoolStreamers,
           activeEmployeesCount: Number(empStats?.active_emp || 0),
           totalEmployeesCount: Number(empStats?.total_emp || 0),
-          inviteScriptTemplate: this.getInviteScriptTemplate()
+          inviteScriptTemplate: this.getInviteScriptTemplate(tenantId)
         };
       }
-      getPerformanceLeaderboard() {
+      getPerformanceLeaderboard(tenantId = 0) {
         const rows = this.db.prepare(
           `SELECT
            e.id AS employee_id,
@@ -29316,14 +29355,15 @@ var init_dispatchDb = __esm({
              SELECT COUNT(*)
              FROM dispatch_logs dl
              WHERE dl.target_employee_id = e.id
+               AND dl.tenant_id = e.tenant_id
                AND dl.action_type IN ('manual_assign', 'round_robin_assign')
            ) AS cumulative_dispatched_count
          FROM employees e
-         LEFT JOIN streamer_assignments sa ON sa.assigned_employee_id = e.id
-         WHERE e.role = 'staff'
+         LEFT JOIN streamer_assignments sa ON sa.assigned_employee_id = e.id AND sa.tenant_id = e.tenant_id
+         WHERE e.role = 'staff' AND e.tenant_id = ?
          GROUP BY e.id
          ORDER BY invite_success_count DESC, current_assigned_count DESC, e.id ASC`
-        ).all();
+        ).all(tenantId);
         return rows.map((r) => {
           const currentAssigned = Number(r.current_assigned_count || 0);
           const successCount = Number(r.invite_success_count || 0);
@@ -29343,9 +29383,10 @@ var init_dispatchDb = __esm({
         });
       }
       listDispatchLogs(params) {
+        const tenantId = Math.max(0, Math.floor(Number(params.tenantId) || 0));
         const limit = Math.min(500, Math.max(20, Number(params.limit) || 150));
-        const clauses = ["1=1"];
-        const args = [];
+        const clauses = ["tenant_id = ?"];
+        const args = [tenantId];
         if (params.actionType) {
           clauses.push(`action_type = ?`);
           args.push(params.actionType);
@@ -29390,6 +29431,10 @@ var init_dispatchDb = __esm({
         const limit = Math.min(300, Math.max(20, Number(params.limit) || 100));
         const clauses = ["1=1"];
         const args = [];
+        if (typeof params.tenantId === "number") {
+          clauses.push(`tenant_id = ?`);
+          args.push(Math.max(0, Math.floor(params.tenantId)));
+        }
         if (params.employeeId && params.employeeId > 0) {
           clauses.push(`employee_id = ?`);
           args.push(params.employeeId);
@@ -29600,13 +29645,16 @@ var init_dispatchDb = __esm({
           ).get(params.streamerUid, params.employee.id);
           if (!owns) return;
         }
+        const empRow = this.db.prepare(`SELECT tenant_id FROM employees WHERE id = ? LIMIT 1`).get(params.employee.id);
+        const empTenantId = empRow ? Number(empRow.tenant_id || 0) : 0;
         const now = Date.now();
         this.db.prepare(
           `INSERT INTO employee_operation_logs (
-           employee_id, employee_username, employee_name, streamer_uid,
+           tenant_id, employee_id, employee_username, employee_name, streamer_uid,
            operation_type, old_status, new_status, detail, created_at_ms, created_time_text
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
+          empTenantId,
           params.employee.id,
           params.employee.username,
           params.employee.displayName,
@@ -32682,6 +32730,328 @@ function createSaasRouter(options) {
   };
   router.post("/tenant/notifications/:id/read", requireTenantAuth, handleNotificationRead);
   router.post("/notifications/:id/read", requireTenantAuth, handleNotificationRead);
+  const buildTenantOperator = (t) => ({
+    id: 0,
+    username: `tenant:${t.username}`,
+    displayName: (t.displayName || t.tenantName || t.username).trim(),
+    role: "admin",
+    isActive: t.status === "ACTIVE"
+  });
+  router.get("/tenant/dispatch/overview", requireTenantAuth, (req, res) => {
+    const t = req.tenant;
+    res.json({
+      overview: dispatchDb.getOverviewSummary(t.id),
+      performance: dispatchDb.getPerformanceLeaderboard(t.id),
+      employees: dispatchDb.listEmployeesWithStats(t.id)
+    });
+  });
+  router.get("/tenant/dispatch/employees", requireTenantAuth, (req, res) => {
+    const t = req.tenant;
+    res.json({
+      employees: dispatchDb.listEmployeesWithStats(t.id)
+    });
+  });
+  router.post("/tenant/dispatch/employees", requireTenantAuth, (req, res) => {
+    try {
+      const t = req.tenant;
+      const username = String(req.body?.username || "");
+      const displayName = String(req.body?.displayName || "");
+      const password = String(req.body?.password || "");
+      const employee = dispatchDb.createEmployee({
+        username,
+        displayName,
+        password,
+        tenantId: t.id
+      });
+      res.json({
+        employee,
+        employees: dispatchDb.listEmployeesWithStats(t.id),
+        overview: dispatchDb.getOverviewSummary(t.id)
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "\u65B0\u589E\u5458\u5DE5\u5931\u8D25"
+      });
+    }
+  });
+  router.patch(
+    "/tenant/dispatch/employees/:id/status",
+    requireTenantAuth,
+    (req, res) => {
+      try {
+        const t = req.tenant;
+        const employeeId = Number(req.params.id);
+        const isActive = Boolean(req.body?.isActive);
+        dispatchDb.setEmployeeActive(employeeId, isActive, t.id);
+        res.json({
+          employees: dispatchDb.listEmployeesWithStats(t.id),
+          overview: dispatchDb.getOverviewSummary(t.id),
+          performance: dispatchDb.getPerformanceLeaderboard(t.id)
+        });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : "\u66F4\u65B0\u5458\u5DE5\u72B6\u6001\u5931\u8D25"
+        });
+      }
+    }
+  );
+  router.post(
+    "/tenant/dispatch/employees/:id/reset-password",
+    requireTenantAuth,
+    (req, res) => {
+      try {
+        const t = req.tenant;
+        const employeeId = Number(req.params.id);
+        const newPassword = String(req.body?.newPassword || "");
+        dispatchDb.resetEmployeePassword(employeeId, newPassword, t.id);
+        res.json({ ok: true });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : "\u91CD\u7F6E\u5BC6\u7801\u5931\u8D25"
+        });
+      }
+    }
+  );
+  router.get("/tenant/dispatch/streamers", requireTenantAuth, (req, res) => {
+    const t = req.tenant;
+    const rawBucket = String(req.query.bucket || "public_pool");
+    const bucket = rawBucket === "assigned_all" ? "assigned_all" : rawBucket === "all" ? "all" : "public_pool";
+    const result = dispatchDb.queryAdminStreamers({
+      bucket,
+      status: String(req.query.status || "").trim() || void 0,
+      qualification: String(req.query.qualification || "").trim() || void 0,
+      region: String(req.query.region || "").trim() || void 0,
+      employeeId: req.query.employeeId ? Number(req.query.employeeId) : void 0,
+      search: String(req.query.search || "").trim() || void 0,
+      page: req.query.page ? Number(req.query.page) : 1,
+      pageSize: req.query.pageSize ? Number(req.query.pageSize) : 50,
+      tenantId: t.id
+    });
+    res.json(result);
+  });
+  router.post(
+    "/tenant/dispatch/sync-from-collector",
+    requireTenantAuth,
+    (req, res) => {
+      const t = req.tenant;
+      res.json({
+        syncedCount: 0,
+        overview: dispatchDb.getOverviewSummary(t.id)
+      });
+    }
+  );
+  const handleTenantManualAdd = (req, res) => {
+    const t = req.tenant;
+    const rawHandles = Array.isArray(req.body?.handles) ? req.body.handles : [];
+    const region = String(req.body?.region || "AUTO").trim();
+    const cleaned = Array.from(
+      new Set(
+        rawHandles.map(
+          (h) => String(h || "").trim().replace(/^https?:\/\/(www\.)?tiktok\.com\/@?/i, "").replace(/\/.*$/, "").replace(/^@/, "")
+        ).filter(Boolean)
+      )
+    ).slice(0, 200);
+    if (cleaned.length === 0) {
+      res.status(400).json({ error: "\u8BF7\u8F93\u5165\u81F3\u5C11\u4E00\u4E2A\u6709\u6548\u7684\u4E3B\u64AD\u7528\u6237\u540D" });
+      return;
+    }
+    const qualification = req.body?.inviteQualification === "advanced_invitable" ? "advanced_invitable" : "invitable";
+    let added = 0;
+    for (const uid of cleaned) {
+      const inserted = dispatchDb.ingestQualifiedStreamer({
+        displayId: uid,
+        nickname: uid,
+        region,
+        country: region.replace("+", ""),
+        followers: 0,
+        coins: 0,
+        sessions30d: null,
+        hours30d: null,
+        inviteQualification: qualification,
+        statusNote: qualification === "advanced_invitable" ? "\u5B50\u540E\u53F0\u624B\u52A8\u5F55\u5165\u3010\u8FDB\u9636\u9080\u8BF7\u3011\u4E3B\u64AD\u81F3\u672C\u8D26\u53F7\u516C\u5171\u6C60" : "\u5B50\u540E\u53F0\u624B\u52A8\u5F55\u5165\u3010\u53EF\u9080\u8BF7\u3011\u4E3B\u64AD\u81F3\u672C\u8D26\u53F7\u516C\u5171\u6C60",
+        tenantId: t.id
+      });
+      if (inserted) added += 1;
+    }
+    res.json({
+      addedCount: added,
+      totalSubmitted: cleaned.length,
+      overview: dispatchDb.getOverviewSummary(t.id)
+    });
+  };
+  router.post("/tenant/dispatch/manual-add-pool", requireTenantAuth, handleTenantManualAdd);
+  router.post("/tenant/collector/manual-import", requireTenantAuth, handleTenantManualAdd);
+  router.post("/tenant/dispatch/assign/manual", requireTenantAuth, (req, res) => {
+    try {
+      const t = req.tenant;
+      const operator = buildTenantOperator(t);
+      const assignmentIds = Array.isArray(req.body?.assignmentIds) ? req.body.assignmentIds.map(Number) : [];
+      const targetEmployeeId = Number(req.body?.targetEmployeeId);
+      const result = dispatchDb.manualAssignStreamers({
+        assignmentIds,
+        targetEmployeeId,
+        operator,
+        tenantId: t.id
+      });
+      res.json({
+        ...result,
+        overview: dispatchDb.getOverviewSummary(t.id),
+        performance: dispatchDb.getPerformanceLeaderboard(t.id)
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "\u624B\u52A8\u5206\u914D\u5931\u8D25"
+      });
+    }
+  });
+  router.post(
+    "/tenant/dispatch/assign/round-robin",
+    requireTenantAuth,
+    (req, res) => {
+      try {
+        const t = req.tenant;
+        const operator = buildTenantOperator(t);
+        const singleBatchCount = Number(req.body?.singleBatchCount || 0);
+        const employeeIds = Array.isArray(req.body?.employeeIds) ? req.body.employeeIds.map(Number) : void 0;
+        const result = dispatchDb.autoRoundRobinAssign({
+          singleBatchCount,
+          employeeIds,
+          operator,
+          tenantId: t.id
+        });
+        res.json({
+          ...result,
+          overview: dispatchDb.getOverviewSummary(t.id),
+          performance: dispatchDb.getPerformanceLeaderboard(t.id)
+        });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : "\u81EA\u52A8\u8F6E\u8BE2\u5206\u914D\u5931\u8D25"
+        });
+      }
+    }
+  );
+  router.post("/tenant/dispatch/recycle", requireTenantAuth, (req, res) => {
+    try {
+      const t = req.tenant;
+      const operator = buildTenantOperator(t);
+      const assignmentIds = Array.isArray(req.body?.assignmentIds) ? req.body.assignmentIds.map(Number) : [];
+      const result = dispatchDb.recycleStreamersToPublicPool({
+        assignmentIds,
+        operator,
+        tenantId: t.id
+      });
+      res.json({
+        ...result,
+        overview: dispatchDb.getOverviewSummary(t.id),
+        performance: dispatchDb.getPerformanceLeaderboard(t.id)
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "\u56DE\u6536\u4E3B\u64AD\u5931\u8D25"
+      });
+    }
+  });
+  router.get("/tenant/dispatch/logs", requireTenantAuth, (req, res) => {
+    const t = req.tenant;
+    const result = dispatchDb.listDispatchLogs({
+      actionType: String(req.query.actionType || "").trim() || void 0,
+      employeeId: req.query.employeeId ? Number(req.query.employeeId) : void 0,
+      search: String(req.query.search || "").trim() || void 0,
+      limit: req.query.limit ? Number(req.query.limit) : 150,
+      tenantId: t.id
+    });
+    res.json(result);
+  });
+  router.get("/tenant/dispatch/staff-logs", requireTenantAuth, (req, res) => {
+    const t = req.tenant;
+    const items = dispatchDb.listEmployeeOperationLogs({
+      employeeId: req.query.employeeId ? Number(req.query.employeeId) : void 0,
+      limit: req.query.limit ? Number(req.query.limit) : 120,
+      tenantId: t.id
+    });
+    res.json({ items });
+  });
+  router.put(
+    "/tenant/dispatch/script-template",
+    requireTenantAuth,
+    (req, res) => {
+      const t = req.tenant;
+      const template = dispatchDb.updateInviteScriptTemplate(String(req.body?.template || ""), t.id);
+      res.json({ inviteScriptTemplate: template });
+    }
+  );
+  router.get("/tenant/collector/summary", requireTenantAuth, (req, res) => {
+    const t = req.tenant;
+    const ov = dispatchDb.getOverviewSummary(t.id);
+    res.json({
+      ok: true,
+      totalStreamersCount: Number(ov.totalPoolStreamers || 0),
+      dispatchPoolCount: Number(ov.publicPoolAvailableCount || 0),
+      standardInvitableCount: Number(ov.standardInvitablePoolCount ?? ov.publicPoolAvailableCount ?? 0),
+      advancedInvitableCount: Number(ov.advancedInvitablePoolCount || 0),
+      pendingVerifyCount: 0,
+      rawTotalHint: Number(ov.totalPoolStreamers || 0),
+      serverTimeMs: Date.now()
+    });
+  });
+  router.get("/tenant/collector/streamers", requireTenantAuth, (req, res) => {
+    const t = req.tenant;
+    const page = Math.max(1, Number(req.query.page || 1));
+    const pageSize = Math.min(200, Math.max(1, Number(req.query.pageSize || 50)));
+    const search = String(req.query.search || "").trim();
+    const region = String(req.query.region || "").trim();
+    const qualification = String(req.query.verifyStatus || "").trim();
+    const resData = dispatchDb.queryAdminStreamers({
+      bucket: "all",
+      region: region || void 0,
+      qualification: qualification || void 0,
+      search: search || void 0,
+      page,
+      pageSize,
+      tenantId: t.id
+    });
+    const mapped = resData.items.map((row) => ({
+      id: String(row.id),
+      displayId: row.streamerUid,
+      nickname: row.nickname || row.streamerUid,
+      region: row.region || "AUTO",
+      country: row.country || row.region || "AUTO",
+      followers: Number(row.followers || 0),
+      viewers: 0,
+      coins: Number(row.coins || 0),
+      todayDiamonds: Number(row.coins || 0),
+      todayEarnings: 0,
+      todayRevenue: 0,
+      sessions30d: row.sessions30d ?? null,
+      hours30d: row.hours30d ?? null,
+      last30dText: row.sessions30d !== null && row.hours30d !== null ? `${row.sessions30d}\u573A / ${row.hours30d}h` : "-",
+      source: "\u79DF\u6237\u4E3B\u64AD\u5E93",
+      streamType: "LIVE",
+      verifyStatus: row.inviteQualification === "advanced_invitable" ? "advanced_invitable" : "invitable",
+      verifyNote: row.verifyNote || "",
+      updatedAtText: row.enteredPoolAtText || "",
+      updatedAtMs: row.enteredPoolAtMs || Date.now(),
+      profileUrl: `https://www.tiktok.com/@${row.streamerUid}`
+    }));
+    const regions = Array.from(
+      new Set(resData.items.map((i) => i.region).filter(Boolean))
+    );
+    res.json({
+      items: mapped,
+      total: resData.total,
+      page: resData.page,
+      pageSize: resData.pageSize,
+      totalPages: resData.totalPages,
+      facets: {
+        regions,
+        countries: regions,
+        sources: ["\u79DF\u6237\u4E3B\u64AD\u5E93"],
+        streamTypes: ["LIVE"],
+        verifyStatuses: ["invitable", "advanced_invitable"]
+      }
+    });
+  });
   router.post("/agent/register", requireAgentAuth, (req, res) => {
     try {
       const tenantId = req.agentTenantId;
@@ -38255,6 +38625,284 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
     lastError: '',
   };
 
+  // ==================== TikLeap \u5168\u699C\u5355\u81EA\u52A8\u904D\u5386\u914D\u7F6E\u4E0E\u72B6\u6001\u673A ====================
+  const TIKLEAP_TRAVERSAL_CONFIG = {
+    leagues: [
+      'A1', 'A2', 'A3',
+      'B5', 'B4', 'B3', 'B2', 'B1',
+      'C5', 'C4', 'C3', 'C2', 'C1',
+      'D5', 'D4', 'D3', 'D2', 'D1',
+    ],
+    tabSelectors: 'button, a, [role="tab"], [class*="league" i], [class*="rank" i] span, [class*="tab" i]',
+    prevArrowSelectors: 'button[aria-label*="prev" i], button[aria-label*="left" i], button[class*="prev" i], button[class*="left" i], [role="button"]',
+    nextArrowSelectors: 'button[aria-label*="next" i], button[aria-label*="right" i], button[class*="next" i], button[class*="right" i], [role="button"]',
+    leagueRenderTimeoutMs: 8000,
+    maxScrollRoundsPerLeague: 4,
+    maxArrowClicksPerLeague: 12,
+    scrollWaitMs: 950,
+    betweenLeagueMinMs: 700,
+    betweenLeagueMaxMs: 1300,
+  };
+
+  const tikleapState = {
+    running: false,
+    paused: false,
+    currentLeague: '',
+    currentIndex: 0,
+    completedLeagues: [],
+    failedLeagues: [],
+    leagueStats: {},
+    dedupMap: new Map(),
+    lastLog: '',
+  };
+
+  function tlLog(msg, level) {
+    tikleapState.lastLog = msg;
+    const prefix = '[\u91D1\u72EETikLeap\u5168\u699C\u904D\u5386] ';
+    if (level === 'warn') console.warn(prefix + msg);
+    else if (level === 'error') console.error(prefix + msg);
+    else console.log(prefix + msg);
+    state.lastStatus = msg;
+  }
+
+  function tlSleep(ms) {
+    return new Promise((r) => setTimeout(r, ms));
+  }
+
+  function findLeagueElement(code) {
+    const targetUpper = String(code || '').toUpperCase();
+    const candidates = Array.from(document.querySelectorAll(TIKLEAP_TRAVERSAL_CONFIG.tabSelectors));
+    for (const el of candidates) {
+      if (el.closest && el.closest('#gl-external-bridge-badge')) continue;
+      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      if (!rect || rect.width === 0 || rect.height === 0) continue;
+      const txt = (el.textContent || '').replace(/\\s+/g, ' ').trim().toUpperCase();
+      if (txt === targetUpper || new RegExp('(?:^|[^A-Z0-9])' + targetUpper + '(?:$|[^A-Z0-9])').test(txt)) {
+        if (txt.length <= 16) return el;
+      }
+    }
+    return null;
+  }
+
+  function clickCarouselArrow(dir) {
+    const isNext = dir === 'next';
+    const glyphRegex = isNext ? /^[\u203A>\u2192\xBB]$/ : /^[\u2039<\u2190\xAB]$/;
+    const selector = isNext ? TIKLEAP_TRAVERSAL_CONFIG.nextArrowSelectors : TIKLEAP_TRAVERSAL_CONFIG.prevArrowSelectors;
+    const els = Array.from(document.querySelectorAll(selector));
+    for (const el of els) {
+      if (el.closest && el.closest('#gl-external-bridge-badge')) continue;
+      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      if (!rect || rect.width === 0 || rect.height === 0) continue;
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+      const txt = (el.textContent || '').trim();
+      const aria = (el.getAttribute('aria-label') || el.getAttribute('title') || '').toLowerCase();
+      const cls = String(el.className || '').toLowerCase();
+      if (
+        glyphRegex.test(txt) ||
+        (isNext && (aria.includes('next') || aria.includes('right') || cls.includes('next'))) ||
+        (!isNext && (aria.includes('prev') || aria.includes('left') || cls.includes('prev')))
+      ) {
+        try {
+          el.click();
+          return true;
+        } catch {}
+      }
+    }
+    return false;
+  }
+
+  async function revealAndSelectLeague(code) {
+    let el = findLeagueElement(code);
+    if (!el) {
+      for (let i = 0; i < TIKLEAP_TRAVERSAL_CONFIG.maxArrowClicksPerLeague; i++) {
+        if (!tikleapState.running) return false;
+        const clicked = clickCarouselArrow('next');
+        if (!clicked) break;
+        await tlSleep(380);
+        el = findLeagueElement(code);
+        if (el) break;
+      }
+    }
+    if (!el) {
+      for (let i = 0; i < TIKLEAP_TRAVERSAL_CONFIG.maxArrowClicksPerLeague; i++) {
+        if (!tikleapState.running) return false;
+        const clicked = clickCarouselArrow('prev');
+        if (!clicked) break;
+        await tlSleep(380);
+        el = findLeagueElement(code);
+        if (el) break;
+      }
+    }
+    if (!el) return false;
+    try {
+      el.scrollIntoView({ behavior: 'auto', inline: 'center', block: 'nearest' });
+    } catch {}
+    await tlSleep(150);
+    el.click();
+    return true;
+  }
+
+  function mergeTikLeapDedup(items, leagueCode) {
+    let newlyAdded = 0;
+    const tag = leagueCode ? 'TikLeap \xB7 ' + leagueCode : 'TikLeap \u4ECA\u65E5\u699C';
+    for (const item of items) {
+      if (!item || !item.displayId) continue;
+      const key = item.displayId.toLowerCase();
+      const diamonds = Number(item.todayDiamonds || item.coins || 0);
+      const prev = tikleapState.dedupMap.get(key);
+      if (!prev) {
+        const merged = { ...item, coins: Math.max(diamonds, 0), todayDiamonds: Math.max(diamonds, 0), source: item.source || tag };
+        tikleapState.dedupMap.set(key, merged);
+        newlyAdded++;
+      } else {
+        const bestDiamonds = Math.max(prev.todayDiamonds || 0, diamonds);
+        prev.todayDiamonds = bestDiamonds;
+        prev.coins = Math.max(prev.coins || 0, bestDiamonds);
+        prev.todayEarnings = Math.max(prev.todayEarnings || 0, Number(item.todayEarnings || 0));
+        prev.todayRevenue = Math.max(prev.todayRevenue || 0, Number(item.todayRevenue || 0));
+        if (!prev.source && item.source) prev.source = item.source;
+      }
+    }
+    return newlyAdded;
+  }
+
+  async function waitForTikLeapRender(leagueCode) {
+    const start = Date.now();
+    while (Date.now() - start < TIKLEAP_TRAVERSAL_CONFIG.leagueRenderTimeoutMs) {
+      if (!tikleapState.running) return false;
+      const probe = new Map();
+      extractTikLeapRows(probe);
+      if (probe.size > 0) return true;
+      await tlSleep(400);
+    }
+    tlLog('\u699C\u5355 ' + leagueCode + ' \u7B49\u5F85\u6E32\u67D3\u8D85\u65F6\uFF0C\u5C06\u5C1D\u8BD5\u76F4\u63A5\u63D0\u53D6\u5F53\u524D DOM', 'warn');
+    return true;
+  }
+
+  async function waitWhileTikLeapPaused() {
+    while (tikleapState.running && tikleapState.paused) {
+      await tlSleep(350);
+    }
+  }
+
+  async function startTikLeapAllLeagues() {
+    if (!isTikLeap) return;
+    if (tikleapState.running) {
+      tikleapState.paused = false;
+      tlLog('\u5DF2\u6062\u590D\u904D\u5386\u699C\u5355 ' + (tikleapState.currentLeague || ''));
+      renderBadge();
+      return;
+    }
+    tikleapState.running = true;
+    tikleapState.paused = false;
+    tikleapState.currentIndex = 0;
+    tikleapState.completedLeagues = [];
+    tikleapState.failedLeagues = [];
+    tikleapState.leagueStats = {};
+    tlLog('\u5F00\u59CB\u81EA\u52A8\u904D\u5386\u5168\u90E8 18 \u4E2A\u699C\u5355 (A1~A3, B5~B1, C5~C1, D5~D1)...');
+    renderBadge();
+
+    try {
+      for (let idx = 0; idx < TIKLEAP_TRAVERSAL_CONFIG.leagues.length; idx++) {
+        if (!tikleapState.running || state.queueFrozen) break;
+        await waitWhileTikLeapPaused();
+        if (!tikleapState.running) break;
+
+        const league = TIKLEAP_TRAVERSAL_CONFIG.leagues[idx];
+        tikleapState.currentIndex = idx + 1;
+        tikleapState.currentLeague = league;
+        tlLog('[' + (idx + 1) + '/' + TIKLEAP_TRAVERSAL_CONFIG.leagues.length + '] \u6B63\u5728\u5207\u6362\u699C\u5355 ' + league + ' ...');
+        renderBadge();
+
+        try {
+          const selected = await revealAndSelectLeague(league);
+          if (!selected) {
+            tikleapState.failedLeagues.push(league);
+            tlLog('\u672A\u627E\u5230\u699C\u5355\u6309\u94AE ' + league + '\uFF0C\u5DF2\u8DF3\u8FC7\u5E76\u7EE7\u7EED\u4E0B\u4E00\u699C\u5355', 'warn');
+            renderBadge();
+            continue;
+          }
+
+          await tlSleep(650);
+          await waitForTikLeapRender(league);
+
+          const leagueFound = new Map();
+          for (let sRound = 0; sRound < TIKLEAP_TRAVERSAL_CONFIG.maxScrollRoundsPerLeague; sRound++) {
+            if (!tikleapState.running || state.queueFrozen) break;
+            await waitWhileTikLeapPaused();
+            extractTikLeapRows(leagueFound);
+            try {
+              window.scrollBy(0, Math.max(500, Math.floor(window.innerHeight * 0.85)));
+            } catch {}
+            await tlSleep(TIKLEAP_TRAVERSAL_CONFIG.scrollWaitMs);
+          }
+          extractTikLeapRows(leagueFound);
+          try {
+            window.scrollTo(0, 0);
+          } catch {}
+
+          const rows = Array.from(leagueFound.values()).map((r) => ({
+            ...r,
+            source: 'TikLeap \xB7 ' + league,
+          }));
+          const newlyAdded = mergeTikLeapDedup(rows, league);
+          tikleapState.leagueStats[league] = { total: rows.length, newlyAdded };
+          tikleapState.completedLeagues.push(league);
+          if (rows.length > 0) {
+            flushLiveItems(rows);
+          }
+          tlLog('\u5B8C\u6210\u699C\u5355 ' + league + '\uFF1A\u63D0\u53D6 ' + rows.length + ' \u6761\uFF08\u65B0\u589E\u53BB\u91CD ' + newlyAdded + '\uFF0C\u7D2F\u8BA1 ' + tikleapState.dedupMap.size + '\uFF09');
+          renderBadge();
+        } catch (err) {
+          tikleapState.failedLeagues.push(league);
+          tlLog('\u699C\u5355 ' + league + ' \u6293\u53D6\u5F02\u5E38\uFF0C\u5DF2\u8DF3\u8FC7\uFF1A' + (err && err.message ? err.message : String(err)), 'error');
+          renderBadge();
+        }
+
+        const waitMs =
+          TIKLEAP_TRAVERSAL_CONFIG.betweenLeagueMinMs +
+          Math.floor(Math.random() * (TIKLEAP_TRAVERSAL_CONFIG.betweenLeagueMaxMs - TIKLEAP_TRAVERSAL_CONFIG.betweenLeagueMinMs));
+        await tlSleep(waitMs);
+      }
+
+      if (tikleapState.running) {
+        tlLog(
+          '\u5168\u699C\u904D\u5386\u5B8C\u6210\uFF1A\u6210\u529F ' +
+            tikleapState.completedLeagues.length +
+            '/18\uFF0C\u8DF3\u8FC7 ' +
+            tikleapState.failedLeagues.length +
+            '\uFF0C\u53BB\u91CD\u7D2F\u8BA1 ' +
+            tikleapState.dedupMap.size +
+            ' \u4EBA'
+        );
+      }
+    } finally {
+      tikleapState.running = false;
+      tikleapState.paused = false;
+      tikleapState.currentLeague = '';
+      renderBadge();
+    }
+  }
+
+  function toggleTikLeapPause() {
+    if (!tikleapState.running) return;
+    tikleapState.paused = !tikleapState.paused;
+    tlLog(tikleapState.paused ? '\u5DF2\u6682\u505C\u904D\u5386\uFF08\u5F53\u524D\u699C\u5355 ' + tikleapState.currentLeague + '\uFF09' : '\u5DF2\u7EE7\u7EED\u904D\u5386\u699C\u5355 ' + tikleapState.currentLeague);
+    renderBadge();
+  }
+
+  pageWin.startTikLeapAllLeagues = startTikLeapAllLeagues;
+  pageWin.pauseTikLeapAllLeagues = () => {
+    tikleapState.paused = true;
+    renderBadge();
+  };
+  pageWin.stopTikLeapAllLeagues = () => {
+    tikleapState.running = false;
+    tikleapState.paused = false;
+    tlLog('\u5DF2\u624B\u52A8\u505C\u6B62\u5168\u699C\u904D\u5386');
+    renderBadge();
+  };
+
   // -------------------- \u5B50\u540E\u53F0\u4ED8\u8D39\u6388\u6743\u6821\u9A8C\uFF08\u914D\u7F6E gl_tenant_agent_token \u65F6\u5F3A\u5236\u542F\u7528\uFF09 --------------------
   function getTenantAgentToken() {
     try {
@@ -39088,7 +39736,9 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
           todayEarnings: Math.max(todayEarnings, (prev && prev.todayEarnings) || 0),
           todayRevenue: Math.max(todayRevenue, (prev && prev.todayRevenue) || 0),
           country: (prev && prev.country) || '',
-          source: 'TikLeap \u4ECA\u65E5\u699C',
+          source: tikleapState.currentLeague
+            ? 'TikLeap \xB7 ' + tikleapState.currentLeague
+            : 'TikLeap \u4ECA\u65E5\u699C',
         });
       });
     });
@@ -39130,7 +39780,9 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
         todayEarnings: Math.max(parsedDollars[0] || 0, (prev && prev.todayEarnings) || 0),
         todayRevenue: Math.max(parsedDollars[1] || 0, (prev && prev.todayRevenue) || 0),
         country: (prev && prev.country) || '',
-        source: 'TikLeap \u4ECA\u65E5\u699C',
+        source: tikleapState.currentLeague
+          ? 'TikLeap \xB7 ' + tikleapState.currentLeague
+          : 'TikLeap \u4ECA\u65E5\u699C',
       });
     });
   }
@@ -40239,6 +40891,12 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
             (autoState.pausedForCaptcha ? '\u4EBA\u5DE5\u5DF2\u5904\u7406\xB7\u7EE7\u7EED' : '\u6062\u590D\u81EA\u52A8\u9080\u8BF7') +
             '</button>'
           : '<button id="gl-btn-stop" style="flex:1;background:#dc2626;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">\u7EC8\u6B62 (stopAutoInvite)</button>')
+      : isTikLeap
+      ? (tikleapState.running
+          ? '<button id="gl-btn-tl-pause" style="flex:1;background:#0284c7;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">' +
+            (tikleapState.paused ? '\u7EE7\u7EED\u904D\u5386' : '\u6682\u505C\u904D\u5386') +
+            '</button><button id="gl-btn-tl-stop" style="background:#dc2626;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">\u505C\u6B62</button>'
+          : '<button id="gl-btn-tl-all" style="flex:1;background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">\u5168\u699C\u904D\u5386(18)</button><button id="gl-btn-sync" style="background:#334155;color:#f8fafc;border:0;padding:4px 8px;font-size:11px;cursor:pointer;">\u6293\u5F53\u524D\u9875</button>')
       : '<button id="gl-btn-sync" style="flex:1;background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">\u6293\u53D6\u5F53\u524D\u9875\u9762</button>';
 
     badgeEl.innerHTML =
@@ -40249,6 +40907,16 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
       '<div style="font-size:11px;color:#cbd5e1;">' + modeLabel + ' \xB7 ' + state.channelMode + '</div>' +
       (isBackstage
         ? '<div style="font-size:11px;color:#f6e090;">\u9636\u6BB5: ' + autoState.phase + ' \xB7 \u6279\u6B21 ' + autoState.loopCount + '</div>'
+        : isTikLeap
+        ? '<div style="font-size:11px;color:#f6e090;">\u699C\u5355: ' +
+          (tikleapState.currentLeague || '\u5F85\u542F\u52A8') +
+          ' \xB7 \u5B8C\u6210 ' +
+          tikleapState.completedLeagues.length +
+          '/18 \xB7 \u8DF3\u8FC7 ' +
+          tikleapState.failedLeagues.length +
+          ' \xB7 \u53BB\u91CD ' +
+          tikleapState.dedupMap.size +
+          '</div>'
         : '') +
       '<div style="font-size:11px;color:#94a3b8;">\u51FA\u53E3: ' + geoText + '</div>' +
       '<div style="font-size:11px;color:' + (state.lastError ? '#fca5a5' : '#e2e8f0') + ';line-height:1.35;">' + state.lastStatus + '</div>' +
@@ -40264,6 +40932,18 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
     const syncBtn = badgeEl.querySelector('#gl-btn-sync');
     if (syncBtn) {
       syncBtn.onclick = () => scanTikTokDom();
+    }
+    const tlAllBtn = badgeEl.querySelector('#gl-btn-tl-all');
+    if (tlAllBtn) {
+      tlAllBtn.onclick = () => { void startTikLeapAllLeagues(); };
+    }
+    const tlPauseBtn = badgeEl.querySelector('#gl-btn-tl-pause');
+    if (tlPauseBtn) {
+      tlPauseBtn.onclick = () => toggleTikLeapPause();
+    }
+    const tlStopBtn = badgeEl.querySelector('#gl-btn-tl-stop');
+    if (tlStopBtn) {
+      tlStopBtn.onclick = () => pageWin.stopTikLeapAllLeagues();
     }
     const stopBtn = badgeEl.querySelector('#gl-btn-stop');
     if (stopBtn) {
@@ -42531,6 +43211,19 @@ async function startServer() {
   app.get("/api/edition", (_req, res) => {
     res.json({ edition: APP_EDITION });
   });
+  app.get("/api/health", (_req, res) => {
+    const indexPath = path8.join(APP_ROOT_DIR, "dist", "index.html");
+    const distReady = fs8.existsSync(indexPath);
+    const dbReady = APP_EDITION !== "master" || Boolean(dispatchDb);
+    res.status(distReady || process.env.NODE_ENV !== "production" ? 200 : 500).json({
+      ok: true,
+      edition: APP_EDITION,
+      distReady,
+      dbReady,
+      uptimeSec: Math.round(process.uptime()),
+      serverTimeMs: Date.now()
+    });
+  });
   app.get("/api/network/staff-links", (req, res) => {
     const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "http").split(",")[0].trim();
     const hostHeader = String(req.headers["x-forwarded-host"] || req.get("host") || `127.0.0.1:${PORT}`).split(",")[0].trim();
@@ -44259,10 +44952,17 @@ async function startServer() {
     }
   }
   if (!viteAttached) {
+    const indexHtmlPath = path8.join(distPath, "index.html");
     app.use(import_express3.default.static(distPath));
     app.get("*", (_req, res) => {
       res.setHeader("Cache-Control", "no-store");
-      res.sendFile(path8.join(distPath, "index.html"));
+      if (!fs8.existsSync(indexHtmlPath)) {
+        res.status(500).type("html").send(
+          `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>\u524D\u7AEF\u8D44\u6E90\u7F3A\u5931</title></head><body style="font-family:sans-serif;padding:32px;background:#0f172a;color:#f8fafc;"><h2>\u91D1\u72EETikTok\u91C7\u96C6\u7CFB\u7EDF \xB7 \u9875\u9762\u8D44\u6E90\u7F3A\u5931</h2><p>\u672A\u5728\u5B89\u88C5\u76EE\u5F55\u627E\u5230 dist/index.html\uFF1A<code>${indexHtmlPath}</code></p><p>\u8BF7\u91CD\u65B0\u5B89\u88C5\u6700\u65B0\u7248\u5B89\u88C5\u5305\u6216\u5BFC\u51FA\u8BCA\u65AD\u65E5\u5FD7\u6392\u67E5\u3002</p></body></html>`
+        );
+        return;
+      }
+      res.sendFile(indexHtmlPath);
     });
   }
   const PORT = Number(process.env.PORT) || (APP_EDITION === "collector" ? 3010 : 3e3);

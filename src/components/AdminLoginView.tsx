@@ -3,22 +3,25 @@ import { Lock, Smartphone, ArrowRight, Radio, ShieldCheck, Users, Download } fro
 import type { AuthUser } from '../dispatchTypes';
 import {
   getSavedAdminLogins,
-  saveAdminLoginProfile,
   saveStaffLoginProfile,
+  saveUnifiedLoginProfile,
   setAdminToken,
   setStaffToken,
+  setTenantToken,
   type SavedLoginProfile,
 } from '../authClient';
 
 interface AdminLoginViewProps {
   onLoginSuccess: (user: AuthUser) => void;
   onSwitchToStaffPortal: () => void;
+  onSwitchToTenantPortal: () => void;
   onSwitchToInstallerPortal: () => void;
 }
 
 export const AdminLoginView: React.FC<AdminLoginViewProps> = ({
   onLoginSuccess,
   onSwitchToStaffPortal,
+  onSwitchToTenantPortal,
   onSwitchToInstallerPortal,
 }) => {
   const [savedLogins, setSavedLogins] = useState<SavedLoginProfile[]>(() => getSavedAdminLogins());
@@ -46,7 +49,13 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({
 
     try {
       const cleanUser = username.trim();
-      const res = await fetch('/api/auth/login', {
+      if (!cleanUser || !password) {
+        setError('请输入账号和密码');
+        return;
+      }
+
+      // 1. 优先校验总管理员 / 员工账号（保持原有接口不变）
+      const empRes = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -54,32 +63,80 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({
           password,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || '登录失败，请检查账号与密码');
-        return;
-      }
+      const empData = await empRes.json().catch(() => ({}));
 
-      const user = data.user as AuthUser;
-      if (user.role === 'staff') {
-        saveStaffLoginProfile({
+      if (empRes.ok && empData?.user) {
+        const user = empData.user as AuthUser;
+        if (user.role === 'staff') {
+          saveStaffLoginProfile({
+            username: user.username || cleanUser,
+            password,
+            displayName: user.displayName,
+          });
+          setStaffToken(empData.token);
+          onSwitchToStaffPortal();
+          return;
+        }
+        const updated = saveUnifiedLoginProfile({
           username: user.username || cleanUser,
           password,
           displayName: user.displayName,
+          role: 'admin',
         });
-        setStaffToken(data.token);
-        onSwitchToStaffPortal();
+        setSavedLogins(updated);
+        setAdminToken(empData.token);
+        onLoginSuccess(user);
         return;
       }
 
-      const updated = saveAdminLoginProfile({
-        username: user.username || cleanUser,
-        password,
-        displayName: user.displayName,
+      // 若是禁用等 403 状态，直接给出明确原因
+      if (empRes.status === 403) {
+        setError(empData?.error || '该账号已被禁用或无权登录');
+        return;
+      }
+
+      // 2. 自动尝试子后台租户账号登录（保持原有接口不变）
+      const tenantRes = await fetch('/api/tenant/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: cleanUser,
+          password,
+        }),
       });
-      setSavedLogins(updated);
-      setAdminToken(data.token);
-      onLoginSuccess(user);
+      const tenantData = await tenantRes.json().catch(() => ({}));
+
+      if (tenantRes.ok && tenantData?.accessToken) {
+        const tInfo = tenantData.tenant;
+        const updated = saveUnifiedLoginProfile({
+          username: tInfo?.username || cleanUser,
+          password,
+          displayName: tInfo?.displayName || tInfo?.tenantName || cleanUser,
+          role: 'tenant',
+        });
+        setSavedLogins(updated);
+        setTenantToken(tenantData.accessToken);
+        onSwitchToTenantPortal();
+        return;
+      }
+
+      // 若子后台账号返回 403（过期 / 停用 / 暂停 / 凭证清零），直接展示精确原因
+      if (tenantRes.status === 403) {
+        const codeLabel =
+          tenantData?.code === 'ERR_TENANT_EXPIRED'
+            ? '订阅已到期，请联系平台续费'
+            : tenantData?.code === 'ERR_CREDENTIAL_CLEARED'
+            ? '账号凭证已清零或待重新开通，请联系总后台'
+            : tenantData?.code === 'ERR_TENANT_DISABLED'
+            ? '账号已被停用，请联系平台运营'
+            : tenantData?.code === 'ERR_TENANT_SUSPENDED'
+            ? '账号已被暂停使用，请联系平台运营'
+            : '';
+        setError(tenantData?.error || codeLabel || '账号状态异常，请联系管理员');
+        return;
+      }
+
+      setError(tenantData?.error || empData?.error || '账号或密码错误');
     } catch {
       setError('网络请求异常，请确认服务正在运行');
     } finally {
@@ -200,11 +257,11 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({
               <div className="flex items-center gap-2 text-[#f6e090]">
                 <Lock className="w-4 h-4 shrink-0 text-[#d4af37]" />
                 <h2 className="text-lg font-extrabold tracking-tight text-white">
-                  总管理后台登录
+                  账号密码登录
                 </h2>
               </div>
               <p className="text-xs text-slate-400 leading-relaxed">
-                请使用优选传媒总管理员账号登录控制台，每次登录信息自动永久保存，重启或退出不清除数据。
+                输入您的账号与密码后系统自动识别身份，分别进入总管理后台、子后台或员工工作台。
               </p>
             </div>
 
@@ -246,7 +303,7 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-1.5">
                 <label htmlFor="admin-username" className="block text-xs font-semibold text-[#d4af37]">
-                  管理员账号
+                  登录账号
                 </label>
                 <input
                   id="admin-username"
@@ -254,7 +311,7 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({
                   autoComplete="username"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="请输入管理员账号"
+                  placeholder="请输入登录账号"
                   className="w-full h-11 px-3.5 text-sm font-mono bg-[#141824] border border-[#333b50] text-[#f6e090] focus:outline-none focus:border-[#d4af37]"
                 />
               </div>
@@ -275,7 +332,7 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({
               </div>
 
               <div className="flex items-center justify-between text-[11px] text-emerald-300/90">
-                <span>✓ 每次登录账号、密码及会话均自动保存</span>
+                <span>✓ 自动识别身份（总后台 / 子后台 / 员工端）</span>
               </div>
 
               <button
@@ -283,13 +340,13 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({
                 disabled={loading}
                 className="w-full h-11 bg-gradient-to-r from-[#b8860b] via-[#d4af37] to-[#f3e5ab] hover:brightness-110 disabled:opacity-50 text-slate-950 text-xs font-bold transition-all cursor-pointer shadow-lg"
               >
-                {loading ? '正在验证身份...' : '登录进入总管理控制台'}
+                {loading ? '正在验证身份...' : '登录'}
               </button>
             </form>
           </div>
 
           <div className="pt-4 border-t border-[#222738] space-y-1.5 text-[11px] text-slate-400 leading-relaxed">
-            <div>权限说明：仅管理员可登录总控制台并创建员工账号；员工端请在手机浏览器打开 <span className="font-mono text-[#f6e090]">/staff</span> 登录使用。</div>
+            <div>提示：员工手机浏览器也可直接访问 <span className="font-mono text-[#f6e090]">/mobile</span> 或 <span className="font-mono text-[#f6e090]">/staff</span>。</div>
           </div>
         </section>
       </main>

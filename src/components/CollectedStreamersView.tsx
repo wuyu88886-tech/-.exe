@@ -30,6 +30,9 @@ interface CollectedStreamersViewProps {
   onDeleteSelected: (ids: string[]) => Promise<void>;
   onImportHandles: (handles: string[], probeLive: boolean, source?: string) => Promise<void>;
   onNotify: (msg: string) => void;
+  customFetch?: (input: string, init?: RequestInit) => Promise<Response>;
+  streamersEndpoint?: string;
+  isTenantMode?: boolean;
 }
 
 const STATUS_BADGE_MAP: Record<
@@ -77,6 +80,9 @@ export const CollectedStreamersView: React.FC<CollectedStreamersViewProps> = ({
   onDeleteSelected,
   onImportHandles,
   onNotify,
+  customFetch = apiFetch,
+  streamersEndpoint = '/api/streamers',
+  isTenantMode = false,
 }) => {
   const [items, setItems] = useState<StreamerRecord[]>([]);
   const [total, setTotal] = useState(0);
@@ -146,7 +152,7 @@ export const CollectedStreamersView: React.FC<CollectedStreamersViewProps> = ({
         params.set('onlySelectedIds', Array.from(selectedIds).join(','));
       }
 
-      const res = await apiFetch(`/api/streamers?${params.toString()}`);
+      const res = await customFetch(`${streamersEndpoint}?${params.toString()}`);
       if (res.ok) {
         const data = (await res.json()) as StreamersQueryResponse;
         setItems(data.items);
@@ -160,6 +166,8 @@ export const CollectedStreamersView: React.FC<CollectedStreamersViewProps> = ({
       setLoading(false);
     }
   }, [
+    customFetch,
+    streamersEndpoint,
     page,
     pageSize,
     search,
@@ -180,7 +188,8 @@ export const CollectedStreamersView: React.FC<CollectedStreamersViewProps> = ({
   }, [fetchTable, totalStreamersHint, verifyQueueLength]);
 
   const fetchExportFiles = async () => {
-    const res = await apiFetch('/api/exports');
+    if (isTenantMode) return;
+    const res = await customFetch('/api/exports');
     if (res.ok) {
       const data = await res.json();
       setExportFiles(data.files || []);
@@ -188,13 +197,14 @@ export const CollectedStreamersView: React.FC<CollectedStreamersViewProps> = ({
   };
 
   const fetchVerifyLogs = useCallback(async () => {
+    if (isTenantMode) return;
     const q = logStatusFilter ? `?status=${encodeURIComponent(logStatusFilter)}` : '';
-    const res = await apiFetch(`/api/verify/logs${q}`);
+    const res = await customFetch(`/api/verify/logs${q}`);
     if (res.ok) {
       const data = await res.json();
       setVerifyLogs(data.items || []);
     }
-  }, [logStatusFilter]);
+  }, [customFetch, isTenantMode, logStatusFilter]);
 
   useEffect(() => {
     if (logsDrawerOpen) {
@@ -203,9 +213,13 @@ export const CollectedStreamersView: React.FC<CollectedStreamersViewProps> = ({
   }, [logsDrawerOpen, fetchVerifyLogs, verifyQueueLength]);
 
   const handleGenerateCsv = async (scope: 'all' | 'invitable') => {
+    if (isTenantMode) {
+      onNotify('租户工作台暂不支持导出服务端全局 CSV，请直接使用复制用户名或分配控制台');
+      return;
+    }
     setGeneratingCsv(true);
     try {
-      const res = await apiFetch('/api/exports/generate', {
+      const res = await customFetch('/api/exports/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scope }),
@@ -278,13 +292,17 @@ export const CollectedStreamersView: React.FC<CollectedStreamersViewProps> = ({
   };
 
   const handleReverifySelectedClick = async () => {
+    if (isTenantMode) {
+      onNotify('当前主播已在本账号公海池中，可直接前往分配控制台分配给员工');
+      return;
+    }
     const ids = Array.from(selectedIds);
     if (ids.length === 0) {
       onNotify('请先勾选需要再次筛选的主播记录');
       return;
     }
     try {
-      const res = await apiFetch('/api/verify/reverify', {
+      const res = await customFetch('/api/verify/reverify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids }),
@@ -302,8 +320,12 @@ export const CollectedStreamersView: React.FC<CollectedStreamersViewProps> = ({
   };
 
   const handleMultiRoundVerifyAll = async (scope: 'unqualified' | 'all') => {
+    if (isTenantMode) {
+      onNotify('租户工作台仅操作本账号隔离池，不支持触发全局复筛队列');
+      return;
+    }
     try {
-      const res = await apiFetch('/api/verify/reverify', {
+      const res = await customFetch('/api/verify/reverify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scope }),
@@ -321,9 +343,13 @@ export const CollectedStreamersView: React.FC<CollectedStreamersViewProps> = ({
   };
 
   const handlePushToDispatchClick = async (forceAllQualified = false) => {
+    if (isTenantMode) {
+      onNotify('本账号主播已自动处于分配控制台公共池中');
+      return;
+    }
     const ids = forceAllQualified ? [] : Array.from(selectedIds);
     try {
-      const res = await apiFetch('/api/dispatch/bulk-push', {
+      const res = await customFetch('/api/dispatch/bulk-push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1154,7 +1180,8 @@ export const CollectedStreamersView: React.FC<CollectedStreamersViewProps> = ({
               <button
                 type="button"
                 onClick={async () => {
-                  await apiFetch('/api/verify/logs/clear', { method: 'POST' });
+                  if (isTenantMode) return;
+                  await customFetch('/api/verify/logs/clear', { method: 'POST' });
                   setVerifyLogs([]);
                   onNotify('已清空核验日志');
                 }}
