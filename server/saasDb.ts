@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { createCompatibleSqliteDb } from './sqliteAdapter.ts';
 import type { CompatibleSqliteDb } from './sqliteAdapter.ts';
+import { hashPasswordUnified, verifyPasswordUnified } from './passwordHash.ts';
 import type {
   AuditLogItem,
   GlobalCollectionPolicy,
@@ -55,97 +56,8 @@ function getCommandSigningSecret(): string {
   return (process.env.SAAS_CMD_SECRET || '').trim() || EPHEMERAL_CMD_SECRET;
 }
 
-export function hashPasswordScrypt(password: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const keyLength = 64;
-  const cost = 16384;
-  const blockSize = 8;
-  const parallelism = 1;
-
-  const hash = crypto
-    .scryptSync(String(password), salt, keyLength, {
-      N: cost,
-      r: blockSize,
-      p: parallelism,
-      maxmem: 64 * 1024 * 1024,
-    })
-    .toString('hex');
-
-  return `scrypt$${cost}$${blockSize}$${parallelism}$${salt}$${hash}`;
-}
-
-export function verifyPasswordScrypt(password: string, stored: string): boolean {
-  const rawStored = String(stored || '');
-  const parts = rawStored.split('$');
-
-  if (parts.length === 6 && parts[0] === 'scrypt') {
-    try {
-      const cost = Number(parts[1]);
-      const blockSize = Number(parts[2]);
-      const parallelism = Number(parts[3]);
-      const salt = parts[4];
-      const expectedHash = Buffer.from(parts[5], 'hex');
-
-      if (
-        !Number.isInteger(cost) ||
-        cost < 2 ||
-        !Number.isInteger(blockSize) ||
-        blockSize < 1 ||
-        !Number.isInteger(parallelism) ||
-        parallelism < 1 ||
-        !salt ||
-        expectedHash.length !== 64
-      ) {
-        return false;
-      }
-
-      const actualHash = crypto.scryptSync(
-        String(password),
-        salt,
-        expectedHash.length,
-        {
-          N: cost,
-          r: blockSize,
-          p: parallelism,
-          maxmem: 64 * 1024 * 1024,
-        }
-      );
-
-      return crypto.timingSafeEqual(expectedHash, actualHash);
-    } catch {
-      return false;
-    }
-  }
-
-  if (parts.length === 2 && parts[0] && parts[1]) {
-    try {
-      const salt = parts[0];
-      const expectedHash = Buffer.from(parts[1], 'hex');
-
-      if (expectedHash.length !== 64) {
-        return false;
-      }
-
-      const actualHash = crypto.scryptSync(
-        String(password),
-        salt,
-        expectedHash.length,
-        {
-          N: 16384,
-          r: 8,
-          p: 1,
-          maxmem: 64 * 1024 * 1024,
-        }
-      );
-
-      return crypto.timingSafeEqual(expectedHash, actualHash);
-    } catch {
-      return false;
-    }
-  }
-
-  return false;
-}
+export const hashPasswordScrypt = hashPasswordUnified;
+export const verifyPasswordScrypt = verifyPasswordUnified;
 
 export function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value || '').digest('hex');
@@ -346,6 +258,24 @@ export class SaasDatabaseService {
       const sql = fs.readFileSync(this.schemaPath, 'utf-8');
       this.db.exec(sql);
     }
+
+    // 幂等清理 tenant_streamers 大小写/首尾空格重复行，确保唯一索引生效
+    this.db.exec(`
+      DELETE FROM tenant_streamers
+      WHERE id NOT IN (
+        SELECT keep_id FROM (
+          SELECT id AS keep_id,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY tenant_id, lower(trim(streamer_uid))
+                   ORDER BY updated_at DESC, id DESC
+                 ) AS rn
+          FROM tenant_streamers
+        )
+        WHERE rn = 1
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_tstr_tenant_uid_ci
+        ON tenant_streamers(tenant_id, lower(trim(streamer_uid)));
+    `);
 
     const now = Date.now();
     // 默认套餐（仅在空表时初始化）
@@ -970,7 +900,7 @@ export class SaasDatabaseService {
       contactEmail?: string;
       username: string;
       password: string;
-      planId: number;
+      planId?: number;
       startAt?: number;
       expireAt?: number;
       durationMonths?: number;
@@ -985,17 +915,26 @@ export class SaasDatabaseService {
     ipAddress?: string,
     userAgent?: string
   ): { tenant: SaasTenantSummary; agentToken: string; order: SubscriptionOrder } {
-    const tenantName = String(input.tenantName || '').trim();
     const username = String(input.username || '').trim();
+    const tenantName = String(input.tenantName || '').trim() || username;
     const password = String(input.password || '').trim();
-    if (!tenantName || !username || password.length < 6) {
-      throw new SaasApiError('ERR_BAD_REQUEST', '租户名称、登录账号不能为空，且初始密码至少 6 位');
+    if (!username || password.length < 6) {
+      throw new SaasApiError('ERR_BAD_REQUEST', '子账户用户名不能为空，且初始密码至少 6 位');
     }
-    const existing = this.db.prepare(`SELECT id FROM tenants WHERE lower(username) = lower(?)`).get(username);
+    const existing = this.db.prepare(`SELECT id FROM tenants WHERE lower(trim(username)) = lower(trim(?))`).get(username);
     if (existing) throw new SaasApiError('ERR_CONFLICT', '该登录账号已存在', 409);
 
-    const plan = this.getPlanById(Number(input.planId));
-    if (!plan) throw new SaasApiError('ERR_BAD_REQUEST', '请选择有效套餐');
+    const requestedPlanId = Number(input.planId || 0);
+    let plan = requestedPlanId > 0 ? this.getPlanById(requestedPlanId) : null;
+    if (!plan) {
+      const fallbackRow = this.db
+        .prepare(`SELECT id FROM plans WHERE status = 'active' ORDER BY id ASC LIMIT 1`)
+        .get() as { id: number } | undefined;
+      if (fallbackRow) {
+        plan = this.getPlanById(Number(fallbackRow.id));
+      }
+    }
+    if (!plan) throw new SaasApiError('ERR_BAD_REQUEST', '系统暂无可用默认套餐，请联系管理员初始化');
 
     const policy = this.getGlobalPolicy();
     const now = Date.now();
@@ -1857,7 +1796,7 @@ export class SaasDatabaseService {
     }
 
     if (Number(raw.credential_cleared || 0) === 1 || !String(raw.password_hash || '')) {
-      throw new SaasApiError('ERR_CREDENTIAL_CLEARED', '该账号凭证已被平台清零，请联系总后台重新开通', 403);
+      throw new SaasApiError('ERR_CREDENTIAL_CLEARED', '账号不可用（凭证已清零，请联系总后台重置密码）', 403);
     }
     if (!verifyPasswordScrypt(params.password, String(raw.password_hash))) {
       this.recordLoginFailure(limitKey);
@@ -1867,17 +1806,17 @@ export class SaasDatabaseService {
     const now = Date.now();
     const expireAt = raw.expire_at ? Number(raw.expire_at) : null;
     if (raw.status === 'DISABLED') {
-      throw new SaasApiError('ERR_TENANT_DISABLED', '账号已被停用，请联系平台运营', 403);
+      throw new SaasApiError('ERR_TENANT_DISABLED', '账号不可用（已被总后台禁用）', 403);
     }
     if (raw.status === 'EXPIRED' || (expireAt && expireAt <= now)) {
       this.db.prepare(`UPDATE tenants SET status = 'EXPIRED', updated_at = ? WHERE id = ?`).run(now, Number(raw.id));
-      throw new SaasApiError('ERR_TENANT_EXPIRED', '订阅已到期，请联系平台续费', 403);
+      throw new SaasApiError('ERR_TENANT_EXPIRED', '账号不可用（已到期，请联系总后台续期）', 403);
     }
     if (raw.status === 'SUSPENDED') {
-      throw new SaasApiError('ERR_TENANT_SUSPENDED', '账号已被暂停使用，请联系平台运营', 403);
+      throw new SaasApiError('ERR_TENANT_SUSPENDED', '账号不可用（已被暂停使用）', 403);
     }
     if (raw.status === 'PENDING_REPROVISION') {
-      throw new SaasApiError('ERR_CREDENTIAL_CLEARED', '账号待重新开通，请联系总后台', 403);
+      throw new SaasApiError('ERR_CREDENTIAL_CLEARED', '账号不可用（待总后台重新开通）', 403);
     }
 
     this.clearLoginFailures(limitKey);

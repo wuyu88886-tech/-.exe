@@ -54,7 +54,7 @@ var require_main = __commonJS({
     var fs9 = __require("fs");
     var path9 = __require("path");
     var os2 = __require("os");
-    var crypto7 = __require("crypto");
+    var crypto8 = __require("crypto");
     var TIPS = [
       "\u25C8 encrypted .env [www.dotenvx.com]",
       "\u25C8 secrets for agents [www.dotenvx.com]",
@@ -298,7 +298,7 @@ var require_main = __commonJS({
       const authTag = ciphertext.subarray(-16);
       ciphertext = ciphertext.subarray(12, -16);
       try {
-        const aesgcm = crypto7.createDecipheriv("aes-256-gcm", key, nonce);
+        const aesgcm = crypto8.createDecipheriv("aes-256-gcm", key, nonce);
         aesgcm.setAuthTag(authTag);
         return `${aesgcm.update(ciphertext)}${aesgcm.final()}`;
       } catch (error) {
@@ -20643,14 +20643,14 @@ var require_etag = __commonJS({
   "node_modules/etag/index.js"(exports, module) {
     "use strict";
     module.exports = etag;
-    var crypto7 = __require("crypto");
+    var crypto8 = __require("crypto");
     var Stats = __require("fs").Stats;
     var toString = Object.prototype.toString;
     function entitytag(entity) {
       if (entity.length === 0) {
         return '"0-2jmj7l5rSw0yVb/vlWAYkK/YBwk"';
       }
-      var hash = crypto7.createHash("sha1").update(entity, "utf8").digest("base64").substring(0, 27);
+      var hash = crypto8.createHash("sha1").update(entity, "utf8").digest("base64").substring(0, 27);
       var len = typeof entity === "string" ? Buffer.byteLength(entity, "utf8") : entity.length;
       return '"' + len.toString(16) + "-" + hash + '"';
     }
@@ -23559,11 +23559,11 @@ var require_request = __commonJS({
 // node_modules/cookie-signature/index.js
 var require_cookie_signature = __commonJS({
   "node_modules/cookie-signature/index.js"(exports) {
-    var crypto7 = __require("crypto");
+    var crypto8 = __require("crypto");
     exports.sign = function(val, secret) {
       if ("string" !== typeof val) throw new TypeError("Cookie value must be provided as a string.");
       if (null == secret) throw new TypeError("Secret key must be provided.");
-      return val + "." + crypto7.createHmac("sha256", secret).update(val).digest("base64").replace(/\=+$/, "");
+      return val + "." + crypto8.createHmac("sha256", secret).update(val).digest("base64").replace(/\=+$/, "");
     };
     exports.unsign = function(val, secret) {
       if ("string" !== typeof val) throw new TypeError("Signed cookie string must be provided.");
@@ -23572,7 +23572,7 @@ var require_cookie_signature = __commonJS({
       return sha1(mac) == sha1(val) ? str : false;
     };
     function sha1(str) {
-      return crypto7.createHash("sha1").update(str).digest("hex");
+      return crypto8.createHash("sha1").update(str).digest("hex");
     }
   }
 });
@@ -28306,13 +28306,82 @@ var init_sqliteAdapter = __esm({
   }
 });
 
+// server/passwordHash.ts
+import crypto3 from "crypto";
+function hashPasswordUnified(password) {
+  const plain = String(password ?? "");
+  const salt = crypto3.randomBytes(16).toString("hex");
+  const derived = crypto3.scryptSync(plain, salt, SCRYPT_KEY_LENGTH, {
+    N: SCRYPT_COST,
+    r: SCRYPT_BLOCK_SIZE,
+    p: SCRYPT_PARALLELISM,
+    maxmem: SCRYPT_MAXMEM
+  }).toString("hex");
+  return `scrypt$${SCRYPT_COST}$${SCRYPT_BLOCK_SIZE}$${SCRYPT_PARALLELISM}$${salt}$${derived}`;
+}
+function verifyPasswordUnified(password, storedHash) {
+  const plain = String(password ?? "");
+  const rawStored = String(storedHash ?? "").trim();
+  if (!plain || !rawStored) return false;
+  const dollarParts = rawStored.split("$");
+  if (dollarParts.length === 6 && dollarParts[0] === "scrypt") {
+    try {
+      const cost = Number(dollarParts[1]);
+      const blockSize = Number(dollarParts[2]);
+      const parallelism = Number(dollarParts[3]);
+      const salt = dollarParts[4];
+      const expectedBuf = Buffer.from(dollarParts[5], "hex");
+      if (!Number.isInteger(cost) || cost < 2 || !Number.isInteger(blockSize) || blockSize < 1 || !Number.isInteger(parallelism) || parallelism < 1 || !salt || expectedBuf.length !== SCRYPT_KEY_LENGTH) {
+        return false;
+      }
+      const actualBuf = crypto3.scryptSync(plain, salt, expectedBuf.length, {
+        N: cost,
+        r: blockSize,
+        p: parallelism,
+        maxmem: SCRYPT_MAXMEM
+      });
+      return crypto3.timingSafeEqual(expectedBuf, actualBuf);
+    } catch {
+      return false;
+    }
+  }
+  const colonParts = rawStored.split(":");
+  if (colonParts.length === 2 && colonParts[0] && colonParts[1]) {
+    try {
+      const [salt, expectedHex] = colonParts;
+      const expectedBuf = Buffer.from(expectedHex, "hex");
+      if (expectedBuf.length !== SCRYPT_KEY_LENGTH) return false;
+      const actualBuf = crypto3.scryptSync(plain, salt, expectedBuf.length, {
+        N: SCRYPT_COST,
+        r: SCRYPT_BLOCK_SIZE,
+        p: SCRYPT_PARALLELISM,
+        maxmem: SCRYPT_MAXMEM
+      });
+      return crypto3.timingSafeEqual(expectedBuf, actualBuf);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+var SCRYPT_KEY_LENGTH, SCRYPT_COST, SCRYPT_BLOCK_SIZE, SCRYPT_PARALLELISM, SCRYPT_MAXMEM;
+var init_passwordHash = __esm({
+  "server/passwordHash.ts"() {
+    SCRYPT_KEY_LENGTH = 64;
+    SCRYPT_COST = 16384;
+    SCRYPT_BLOCK_SIZE = 8;
+    SCRYPT_PARALLELISM = 1;
+    SCRYPT_MAXMEM = 64 * 1024 * 1024;
+  }
+});
+
 // server/dispatchDb.ts
 var dispatchDb_exports = {};
 __export(dispatchDb_exports, {
   DispatchDatabaseService: () => DispatchDatabaseService,
   formatDateTimeText: () => formatDateTimeText
 });
-import crypto3 from "crypto";
+import crypto4 from "crypto";
 import fs4 from "fs";
 import path4 from "path";
 function pad2(n) {
@@ -28325,29 +28394,17 @@ function formatDateTimeText(ms) {
     d.getHours()
   )}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
-function hashPassword(password, salt) {
-  const actualSalt = salt || crypto3.randomBytes(16).toString("hex");
-  const derived = crypto3.scryptSync(password, actualSalt, 64).toString("hex");
-  return `${actualSalt}:${derived}`;
+function hashPassword(password) {
+  return hashPasswordUnified(password);
 }
 function verifyPassword(password, storedHash) {
-  const parts = (storedHash || "").split(":");
-  if (parts.length !== 2) return false;
-  const [salt, expectedHex] = parts;
-  const actualHex = crypto3.scryptSync(password, salt, 64).toString("hex");
-  try {
-    return crypto3.timingSafeEqual(
-      Buffer.from(actualHex, "hex"),
-      Buffer.from(expectedHex, "hex")
-    );
-  } catch {
-    return false;
-  }
+  return verifyPasswordUnified(password, storedHash);
 }
 var DEFAULT_INVITE_SCRIPT, DispatchDatabaseService;
 var init_dispatchDb = __esm({
   "server/dispatchDb.ts"() {
     init_sqliteAdapter();
+    init_passwordHash();
     DEFAULT_INVITE_SCRIPT = "Hello @{unique_id} ({nickname})! We noticed your awesome TikTok LIVE streams and would love to invite you to join our official TikTok LIVE Agency \u2014 zero fee share deduction, 1-on-1 traffic support & bonus campaigns. Check your TikTok LIVE Backstage invitation or DM us!";
     DispatchDatabaseService = class {
       constructor(dataDir) {
@@ -28495,6 +28552,22 @@ var init_dispatchDb = __esm({
       CREATE INDEX IF NOT EXISTS idx_dl_tenant ON dispatch_logs(tenant_id);
       CREATE INDEX IF NOT EXISTS idx_eol_tenant ON employee_operation_logs(tenant_id);
     `);
+        this.db.exec(`
+      DELETE FROM streamer_assignments
+      WHERE id NOT IN (
+        SELECT keep_id FROM (
+          SELECT id AS keep_id,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY tenant_id, lower(trim(streamer_uid))
+                   ORDER BY updated_at_ms DESC, id DESC
+                 ) AS rn
+          FROM streamer_assignments
+        )
+        WHERE rn = 1
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_sa_tenant_uid_ci
+        ON streamer_assignments(tenant_id, lower(trim(streamer_uid)));
+    `);
         const now = Date.now();
         const existingAdmins = this.db.prepare(`SELECT id, username, is_active FROM employees WHERE role = 'admin' ORDER BY id ASC`).all();
         if (existingAdmins.length === 0) {
@@ -28600,7 +28673,7 @@ var init_dispatchDb = __esm({
         }
         const now = Date.now();
         const expiresAtMs = now + 365 * 24 * 3600 * 1e3;
-        const token = crypto3.randomBytes(32).toString("hex");
+        const token = crypto4.randomBytes(32).toString("hex");
         this.db.prepare(`DELETE FROM auth_sessions WHERE expires_at_ms < ?`).run(now);
         this.db.prepare(
           `INSERT INTO auth_sessions (token, user_id, role, expires_at_ms, created_at_ms)
@@ -28816,7 +28889,11 @@ var init_dispatchDb = __esm({
         const normalizedRegion = rawRegion && rawRegion !== "AUTO" ? rawRegion : rawCountry && rawCountry !== "AUTO" ? rawCountry : "";
         const normalizedCountry = rawCountry && rawCountry !== "AUTO" ? rawCountry.replace(/\+$/, "").trim() : normalizedRegion ? normalizedRegion.replace(/\+$/, "").trim() : "";
         const tenantId = Math.max(0, Math.floor(Number(rec.tenantId) || 0));
-        const existing = this.db.prepare(`SELECT id, tenant_id FROM streamer_assignments WHERE lower(streamer_uid) = lower(?) LIMIT 1`).get(uid);
+        const existing = this.db.prepare(
+          `SELECT id, tenant_id FROM streamer_assignments
+         WHERE tenant_id = ? AND lower(trim(streamer_uid)) = lower(trim(?))
+         LIMIT 1`
+        ).get(tenantId, uid);
         const safeCoins = Math.max(0, Number(rec.coins || 0), Number(rec.todayDiamonds || 0));
         const safeTodayDiamonds = Math.max(0, Number(rec.todayDiamonds ?? safeCoins) || 0);
         const safeTodayEarnings = Math.max(0, Number(rec.todayEarnings || 0) || 0);
@@ -28865,8 +28942,8 @@ var init_dispatchDb = __esm({
           return false;
         }
         const defaultNote = qualification === "advanced_invitable" ? "\u516C\u4F1A\u540E\u53F0\u9080\u8BF7\u67E5\u8BE2\u901A\u8FC7 (\u8FDB\u9636\u9080\u8BF7)" : "\u516C\u4F1A\u540E\u53F0\u9080\u8BF7\u67E5\u8BE2\u901A\u8FC7 (\u53EF\u9080\u8BF7)";
-        this.db.prepare(
-          `INSERT INTO streamer_assignments (
+        const insertRes = this.db.prepare(
+          `INSERT OR IGNORE INTO streamer_assignments (
            streamer_uid, nickname, region, country, followers, coins,
            today_diamonds, today_earnings, today_revenue,
            sessions_30d, hours_30d, invite_qualification, verify_note, dispatch_status,
@@ -28891,22 +28968,43 @@ var init_dispatchDb = __esm({
           now,
           now
         );
-        return true;
+        return Number(insertRes.changes || 0) > 0;
       }
       syncBatchFromCollectorStore(streamers) {
+        const dedupMap = /* @__PURE__ */ new Map();
+        for (const s of streamers || []) {
+          const qualified = s.verifyStatus === "invitable" || s.verifyStatus === "advanced_invitable" || s.isQualifiedLocked;
+          if (!qualified) continue;
+          const key = String(s.displayId || "").trim().replace(/^@/, "").toLowerCase();
+          if (!key) continue;
+          const prev = dedupMap.get(key);
+          if (!prev) {
+            dedupMap.set(key, s);
+          } else {
+            const nextIsAdv = s.verifyStatus === "advanced_invitable" || prev.verifyStatus === "advanced_invitable";
+            dedupMap.set(key, {
+              ...prev,
+              ...s,
+              followers: Math.max(Number(prev.followers || 0), Number(s.followers || 0)),
+              coins: Math.max(Number(prev.coins || 0), Number(s.coins || 0)),
+              todayDiamonds: Math.max(Number(prev.todayDiamonds || 0), Number(s.todayDiamonds || 0)),
+              todayEarnings: Math.max(Number(prev.todayEarnings || 0), Number(s.todayEarnings || 0)),
+              todayRevenue: Math.max(Number(prev.todayRevenue || 0), Number(s.todayRevenue || 0)),
+              verifyStatus: nextIsAdv ? "advanced_invitable" : s.verifyStatus || prev.verifyStatus
+            });
+          }
+        }
+        const dedupedList = Array.from(dedupMap.values());
         let newlyAdded = 0;
-        let totalQualifiedScanned = 0;
+        const totalQualifiedScanned = dedupedList.length;
         const tx = this.db.transaction((items) => {
           for (const s of items) {
-            if (s.verifyStatus === "invitable" || s.verifyStatus === "advanced_invitable" || s.isQualifiedLocked) {
-              totalQualifiedScanned += 1;
-              if (this.ingestQualifiedStreamer(s)) {
-                newlyAdded += 1;
-              }
+            if (this.ingestQualifiedStreamer(s)) {
+              newlyAdded += 1;
             }
           }
         });
-        tx(streamers);
+        tx(dedupedList);
         return { newlyAdded, totalQualifiedScanned };
       }
       updateLiveMetricsByHandle(displayId, coins, followers = 0, today) {
@@ -29062,8 +29160,16 @@ var init_dispatchDb = __esm({
         const countryFacetRows = this.db.prepare(
           `SELECT DISTINCT country AS val FROM streamer_assignments WHERE tenant_id = ? AND country != '' AND country != 'AUTO' ORDER BY country ASC`
         ).all(tenantId);
+        const seenUid = /* @__PURE__ */ new Set();
+        const dedupedItems = [];
+        for (const r of rows) {
+          const k = String(r.streamer_uid || "").trim().replace(/^@/, "").toLowerCase();
+          if (!k || seenUid.has(k)) continue;
+          seenUid.add(k);
+          dedupedItems.push(this.mapAssignmentRow(r));
+        }
         return {
-          items: rows.map((r) => this.mapAssignmentRow(r)),
+          items: dedupedItems,
           total,
           page: safePage,
           pageSize,
@@ -29684,7 +29790,7 @@ __export(dispatchRoutes_exports, {
 });
 import fs5 from "fs";
 import path5 from "path";
-import crypto4 from "crypto";
+import crypto5 from "crypto";
 function extractAuthToken(req) {
   const header = String(req.headers.authorization || "").trim();
   if (header.toLowerCase().startsWith("bearer ")) {
@@ -29797,8 +29903,35 @@ function createDispatchRouter(options) {
         res.json(result);
       } catch (err) {
         recordLoginFailure(limitKey);
-        res.status(401).json({
-          error: err instanceof Error ? err.message : "\u767B\u5F55\u5931\u8D25"
+        const msg = err instanceof Error ? err.message : "\u767B\u5F55\u5931\u8D25";
+        const isUnavailable = msg.includes("\u7981\u7528") || msg.includes("\u65E0\u6743") || msg.includes("\u8BF7\u524D\u5F80");
+        res.status(isUnavailable ? 403 : 401).json({ error: msg });
+      }
+    } catch {
+      res.status(500).json({ error: "\u767B\u5F55\u670D\u52A1\u6682\u65F6\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5" });
+    }
+  });
+  router.post("/auth/admin/login", (req, res) => {
+    try {
+      const username = String(req.body?.username || "");
+      const password = String(req.body?.password || "");
+      const limitKey = getLoginLimiterKey(req, `admin:${username}`);
+      if (isLoginRateLimited(limitKey)) {
+        res.status(429).json({
+          error: "\u767B\u5F55\u5931\u8D25\u6B21\u6570\u8FC7\u591A\uFF0C\u8BF7 5 \u5206\u949F\u540E\u518D\u8BD5"
+        });
+        return;
+      }
+      try {
+        const result = dispatchDb.login(username, password, "admin");
+        loginFailBuckets.delete(limitKey);
+        res.json(result);
+      } catch (err) {
+        recordLoginFailure(limitKey);
+        const msg = err instanceof Error ? err.message : "\u8D26\u53F7\u6216\u5BC6\u7801\u9519\u8BEF";
+        const isForbidden = msg.includes("\u7981\u7528") || msg.includes("\u65E0\u6743");
+        res.status(isForbidden ? 403 : 401).json({
+          error: isForbidden ? msg : "\u8D26\u53F7\u6216\u5BC6\u7801\u9519\u8BEF"
         });
       }
     } catch {
@@ -29899,7 +30032,7 @@ function createDispatchRouter(options) {
         return;
       }
       fs5.mkdirSync(avatarsDir, { recursive: true });
-      const safeFilename = `avatar_${user.id}_${Date.now()}_${crypto4.randomBytes(6).toString("hex")}.${mimeInfo.ext}`;
+      const safeFilename = `avatar_${user.id}_${Date.now()}_${crypto5.randomBytes(6).toString("hex")}.${mimeInfo.ext}`;
       const targetPath = path5.join(avatarsDir, safeFilename);
       fs5.writeFileSync(targetPath, imageBuffer);
       const prevUrl = user.avatarUrl || "";
@@ -30309,95 +30442,27 @@ __export(saasDb_exports, {
   verifyPasswordScrypt: () => verifyPasswordScrypt,
   verifyRemoteCommandSignature: () => verifyRemoteCommandSignature
 });
-import crypto5 from "crypto";
+import crypto6 from "crypto";
 import fs6 from "fs";
 import path6 from "path";
 function getDataEncryptionKey() {
   const raw = (process.env.SAAS_DATA_KEY || "").trim();
   if (!raw) return EPHEMERAL_FALLBACK_KEY;
   if (/^[0-9a-fA-F]{64}$/.test(raw)) return Buffer.from(raw, "hex");
-  return crypto5.createHash("sha256").update(raw).digest();
+  return crypto6.createHash("sha256").update(raw).digest();
 }
 function getCommandSigningSecret() {
   return (process.env.SAAS_CMD_SECRET || "").trim() || EPHEMERAL_CMD_SECRET;
 }
-function hashPasswordScrypt(password) {
-  const salt = crypto5.randomBytes(16).toString("hex");
-  const keyLength = 64;
-  const cost = 16384;
-  const blockSize = 8;
-  const parallelism = 1;
-  const hash = crypto5.scryptSync(String(password), salt, keyLength, {
-    N: cost,
-    r: blockSize,
-    p: parallelism,
-    maxmem: 64 * 1024 * 1024
-  }).toString("hex");
-  return `scrypt$${cost}$${blockSize}$${parallelism}$${salt}$${hash}`;
-}
-function verifyPasswordScrypt(password, stored) {
-  const rawStored = String(stored || "");
-  const parts = rawStored.split("$");
-  if (parts.length === 6 && parts[0] === "scrypt") {
-    try {
-      const cost = Number(parts[1]);
-      const blockSize = Number(parts[2]);
-      const parallelism = Number(parts[3]);
-      const salt = parts[4];
-      const expectedHash = Buffer.from(parts[5], "hex");
-      if (!Number.isInteger(cost) || cost < 2 || !Number.isInteger(blockSize) || blockSize < 1 || !Number.isInteger(parallelism) || parallelism < 1 || !salt || expectedHash.length !== 64) {
-        return false;
-      }
-      const actualHash = crypto5.scryptSync(
-        String(password),
-        salt,
-        expectedHash.length,
-        {
-          N: cost,
-          r: blockSize,
-          p: parallelism,
-          maxmem: 64 * 1024 * 1024
-        }
-      );
-      return crypto5.timingSafeEqual(expectedHash, actualHash);
-    } catch {
-      return false;
-    }
-  }
-  if (parts.length === 2 && parts[0] && parts[1]) {
-    try {
-      const salt = parts[0];
-      const expectedHash = Buffer.from(parts[1], "hex");
-      if (expectedHash.length !== 64) {
-        return false;
-      }
-      const actualHash = crypto5.scryptSync(
-        String(password),
-        salt,
-        expectedHash.length,
-        {
-          N: 16384,
-          r: 8,
-          p: 1,
-          maxmem: 64 * 1024 * 1024
-        }
-      );
-      return crypto5.timingSafeEqual(expectedHash, actualHash);
-    } catch {
-      return false;
-    }
-  }
-  return false;
-}
 function sha256Hex(value) {
-  return crypto5.createHash("sha256").update(value || "").digest("hex");
+  return crypto6.createHash("sha256").update(value || "").digest("hex");
 }
 function encryptPii(plaintext) {
   const clean = (plaintext || "").trim();
   if (!clean) return "";
   if (clean.startsWith("enc:v1:")) return clean;
-  const iv = crypto5.randomBytes(12);
-  const cipher = crypto5.createCipheriv("aes-256-gcm", getDataEncryptionKey(), iv);
+  const iv = crypto6.randomBytes(12);
+  const cipher = crypto6.createCipheriv("aes-256-gcm", getDataEncryptionKey(), iv);
   const enc = Buffer.concat([cipher.update(clean, "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
   return `enc:v1:${iv.toString("hex")}:${tag.toString("hex")}:${enc.toString("hex")}`;
@@ -30407,7 +30472,7 @@ function decryptPii(ciphertext) {
   if (!ciphertext.startsWith("enc:v1:")) return ciphertext;
   try {
     const [, , ivHex, tagHex, encHex] = ciphertext.split(":");
-    const decipher = crypto5.createDecipheriv(
+    const decipher = crypto6.createDecipheriv(
       "aes-256-gcm",
       getDataEncryptionKey(),
       Buffer.from(ivHex, "hex")
@@ -30437,7 +30502,7 @@ function maskEmail(email) {
 }
 function signRemoteCommand(params) {
   const message = `${params.tenantId}|${params.commandType}|${params.idempotencyKey}|${params.expiresAt}|${params.payloadJson}`;
-  return crypto5.createHmac("sha256", getCommandSigningSecret()).update(message).digest("hex");
+  return crypto6.createHmac("sha256", getCommandSigningSecret()).update(message).digest("hex");
 }
 function verifyRemoteCommandSignature(cmd) {
   const expected = signRemoteCommand({
@@ -30450,7 +30515,7 @@ function verifyRemoteCommandSignature(cmd) {
   try {
     const a = Buffer.from(expected, "hex");
     const b = Buffer.from(cmd.signature || "", "hex");
-    return a.length === b.length && crypto5.timingSafeEqual(a, b);
+    return a.length === b.length && crypto6.timingSafeEqual(a, b);
   } catch {
     return false;
   }
@@ -30510,13 +30575,14 @@ function sanitizeFeatureFlags(raw) {
 }
 function generateOrderNo() {
   const ts = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:TZ.]/g, "").slice(0, 14);
-  const rand = crypto5.randomBytes(3).toString("hex").toUpperCase();
+  const rand = crypto6.randomBytes(3).toString("hex").toUpperCase();
   return `GL${ts}${rand}`;
 }
-var SaasApiError, EPHEMERAL_FALLBACK_KEY, EPHEMERAL_CMD_SECRET, DEFAULT_GLOBAL_POLICY, SaasDatabaseService;
+var SaasApiError, EPHEMERAL_FALLBACK_KEY, EPHEMERAL_CMD_SECRET, hashPasswordScrypt, verifyPasswordScrypt, DEFAULT_GLOBAL_POLICY, SaasDatabaseService;
 var init_saasDb = __esm({
   "server/saasDb.ts"() {
     init_sqliteAdapter();
+    init_passwordHash();
     SaasApiError = class extends Error {
       constructor(code, message, statusCode = 400) {
         super(message);
@@ -30524,8 +30590,10 @@ var init_saasDb = __esm({
         this.statusCode = statusCode;
       }
     };
-    EPHEMERAL_FALLBACK_KEY = crypto5.randomBytes(32);
-    EPHEMERAL_CMD_SECRET = crypto5.randomBytes(32).toString("hex");
+    EPHEMERAL_FALLBACK_KEY = crypto6.randomBytes(32);
+    EPHEMERAL_CMD_SECRET = crypto6.randomBytes(32).toString("hex");
+    hashPasswordScrypt = hashPasswordUnified;
+    verifyPasswordScrypt = verifyPasswordUnified;
     DEFAULT_GLOBAL_POLICY = {
       allowedWindowStart: "00:00",
       allowedWindowEnd: "23:59",
@@ -30557,6 +30625,22 @@ var init_saasDb = __esm({
           const sql = fs6.readFileSync(this.schemaPath, "utf-8");
           this.db.exec(sql);
         }
+        this.db.exec(`
+      DELETE FROM tenant_streamers
+      WHERE id NOT IN (
+        SELECT keep_id FROM (
+          SELECT id AS keep_id,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY tenant_id, lower(trim(streamer_uid))
+                   ORDER BY updated_at DESC, id DESC
+                 ) AS rn
+          FROM tenant_streamers
+        )
+        WHERE rn = 1
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_tstr_tenant_uid_ci
+        ON tenant_streamers(tenant_id, lower(trim(streamer_uid)));
+    `);
         const now = Date.now();
         const planCountRow = this.db.prepare(`SELECT COUNT(*) AS cnt FROM plans`).get();
         if ((planCountRow?.cnt || 0) === 0) {
@@ -31012,22 +31096,29 @@ var init_saasDb = __esm({
         };
       }
       createTenant(input, operatorId, ipAddress, userAgent) {
-        const tenantName = String(input.tenantName || "").trim();
         const username = String(input.username || "").trim();
+        const tenantName = String(input.tenantName || "").trim() || username;
         const password = String(input.password || "").trim();
-        if (!tenantName || !username || password.length < 6) {
-          throw new SaasApiError("ERR_BAD_REQUEST", "\u79DF\u6237\u540D\u79F0\u3001\u767B\u5F55\u8D26\u53F7\u4E0D\u80FD\u4E3A\u7A7A\uFF0C\u4E14\u521D\u59CB\u5BC6\u7801\u81F3\u5C11 6 \u4F4D");
+        if (!username || password.length < 6) {
+          throw new SaasApiError("ERR_BAD_REQUEST", "\u5B50\u8D26\u6237\u7528\u6237\u540D\u4E0D\u80FD\u4E3A\u7A7A\uFF0C\u4E14\u521D\u59CB\u5BC6\u7801\u81F3\u5C11 6 \u4F4D");
         }
-        const existing = this.db.prepare(`SELECT id FROM tenants WHERE lower(username) = lower(?)`).get(username);
+        const existing = this.db.prepare(`SELECT id FROM tenants WHERE lower(trim(username)) = lower(trim(?))`).get(username);
         if (existing) throw new SaasApiError("ERR_CONFLICT", "\u8BE5\u767B\u5F55\u8D26\u53F7\u5DF2\u5B58\u5728", 409);
-        const plan = this.getPlanById(Number(input.planId));
-        if (!plan) throw new SaasApiError("ERR_BAD_REQUEST", "\u8BF7\u9009\u62E9\u6709\u6548\u5957\u9910");
+        const requestedPlanId = Number(input.planId || 0);
+        let plan = requestedPlanId > 0 ? this.getPlanById(requestedPlanId) : null;
+        if (!plan) {
+          const fallbackRow = this.db.prepare(`SELECT id FROM plans WHERE status = 'active' ORDER BY id ASC LIMIT 1`).get();
+          if (fallbackRow) {
+            plan = this.getPlanById(Number(fallbackRow.id));
+          }
+        }
+        if (!plan) throw new SaasApiError("ERR_BAD_REQUEST", "\u7CFB\u7EDF\u6682\u65E0\u53EF\u7528\u9ED8\u8BA4\u5957\u9910\uFF0C\u8BF7\u8054\u7CFB\u7BA1\u7406\u5458\u521D\u59CB\u5316");
         const policy = this.getGlobalPolicy();
         const now = Date.now();
         const startAt = input.startAt ? Number(input.startAt) : now;
         const durationMonths = Math.max(1, Math.floor(Number(input.durationMonths || plan.durationMonths || 1)));
         const expireAt = input.expireAt ? Number(input.expireAt) : addNaturalMonths(startAt, durationMonths);
-        const agentToken = `glt_${crypto5.randomBytes(24).toString("hex")}`;
+        const agentToken = `glt_${crypto6.randomBytes(24).toString("hex")}`;
         const orderNo = generateOrderNo();
         let newTenantId = 0;
         let newOrderId = 0;
@@ -31247,7 +31338,7 @@ var init_saasDb = __esm({
         let newAgentToken;
         this.db.transaction(() => {
           if (opts?.reprovisionActive) {
-            newAgentToken = `glt_${crypto5.randomBytes(24).toString("hex")}`;
+            newAgentToken = `glt_${crypto6.randomBytes(24).toString("hex")}`;
             const nextExpire = opts.expireAt || (raw.expire_at && Number(raw.expire_at) > now ? Number(raw.expire_at) : addNaturalMonths(now, 1));
             this.db.prepare(`
             UPDATE tenants SET
@@ -31326,7 +31417,7 @@ var init_saasDb = __esm({
         const raw = this.db.prepare(`SELECT * FROM tenants WHERE id = ?`).get(tenantId);
         if (!raw) throw new SaasApiError("ERR_NOT_FOUND", "\u79DF\u6237\u4E0D\u5B58\u5728", 404);
         const now = Date.now();
-        const newToken = `glt_${crypto5.randomBytes(24).toString("hex")}`;
+        const newToken = `glt_${crypto6.randomBytes(24).toString("hex")}`;
         this.db.transaction(() => {
           this.db.prepare(`UPDATE tenants SET agent_token_hash = ?, token_version = token_version + 1, updated_at = ? WHERE id = ?`).run(sha256Hex(newToken), now, tenantId);
           this.db.prepare(`UPDATE tenant_devices SET status = 'revoked', token_hash = '' WHERE tenant_id = ?`).run(tenantId);
@@ -31377,7 +31468,7 @@ var init_saasDb = __esm({
         const expiresAt = now + Math.max(30, Math.min(86400, Number(params.ttlSeconds || 600))) * 1e3;
         const payloadObj = params.payload || {};
         const payloadJson = JSON.stringify(payloadObj);
-        const idempotencyKey = crypto5.randomBytes(16).toString("hex");
+        const idempotencyKey = crypto6.randomBytes(16).toString("hex");
         const signature = signRemoteCommand({
           tenantId: params.tenantId,
           commandType: params.commandType,
@@ -31624,7 +31715,7 @@ var init_saasDb = __esm({
           throw new SaasApiError("ERR_INVALID_CREDENTIALS", "\u8D26\u53F7\u6216\u5BC6\u7801\u9519\u8BEF", 401);
         }
         if (Number(raw.credential_cleared || 0) === 1 || !String(raw.password_hash || "")) {
-          throw new SaasApiError("ERR_CREDENTIAL_CLEARED", "\u8BE5\u8D26\u53F7\u51ED\u8BC1\u5DF2\u88AB\u5E73\u53F0\u6E05\u96F6\uFF0C\u8BF7\u8054\u7CFB\u603B\u540E\u53F0\u91CD\u65B0\u5F00\u901A", 403);
+          throw new SaasApiError("ERR_CREDENTIAL_CLEARED", "\u8D26\u53F7\u4E0D\u53EF\u7528\uFF08\u51ED\u8BC1\u5DF2\u6E05\u96F6\uFF0C\u8BF7\u8054\u7CFB\u603B\u540E\u53F0\u91CD\u7F6E\u5BC6\u7801\uFF09", 403);
         }
         if (!verifyPasswordScrypt(params.password, String(raw.password_hash))) {
           this.recordLoginFailure(limitKey);
@@ -31633,21 +31724,21 @@ var init_saasDb = __esm({
         const now = Date.now();
         const expireAt = raw.expire_at ? Number(raw.expire_at) : null;
         if (raw.status === "DISABLED") {
-          throw new SaasApiError("ERR_TENANT_DISABLED", "\u8D26\u53F7\u5DF2\u88AB\u505C\u7528\uFF0C\u8BF7\u8054\u7CFB\u5E73\u53F0\u8FD0\u8425", 403);
+          throw new SaasApiError("ERR_TENANT_DISABLED", "\u8D26\u53F7\u4E0D\u53EF\u7528\uFF08\u5DF2\u88AB\u603B\u540E\u53F0\u7981\u7528\uFF09", 403);
         }
         if (raw.status === "EXPIRED" || expireAt && expireAt <= now) {
           this.db.prepare(`UPDATE tenants SET status = 'EXPIRED', updated_at = ? WHERE id = ?`).run(now, Number(raw.id));
-          throw new SaasApiError("ERR_TENANT_EXPIRED", "\u8BA2\u9605\u5DF2\u5230\u671F\uFF0C\u8BF7\u8054\u7CFB\u5E73\u53F0\u7EED\u8D39", 403);
+          throw new SaasApiError("ERR_TENANT_EXPIRED", "\u8D26\u53F7\u4E0D\u53EF\u7528\uFF08\u5DF2\u5230\u671F\uFF0C\u8BF7\u8054\u7CFB\u603B\u540E\u53F0\u7EED\u671F\uFF09", 403);
         }
         if (raw.status === "SUSPENDED") {
-          throw new SaasApiError("ERR_TENANT_SUSPENDED", "\u8D26\u53F7\u5DF2\u88AB\u6682\u505C\u4F7F\u7528\uFF0C\u8BF7\u8054\u7CFB\u5E73\u53F0\u8FD0\u8425", 403);
+          throw new SaasApiError("ERR_TENANT_SUSPENDED", "\u8D26\u53F7\u4E0D\u53EF\u7528\uFF08\u5DF2\u88AB\u6682\u505C\u4F7F\u7528\uFF09", 403);
         }
         if (raw.status === "PENDING_REPROVISION") {
-          throw new SaasApiError("ERR_CREDENTIAL_CLEARED", "\u8D26\u53F7\u5F85\u91CD\u65B0\u5F00\u901A\uFF0C\u8BF7\u8054\u7CFB\u603B\u540E\u53F0", 403);
+          throw new SaasApiError("ERR_CREDENTIAL_CLEARED", "\u8D26\u53F7\u4E0D\u53EF\u7528\uFF08\u5F85\u603B\u540E\u53F0\u91CD\u65B0\u5F00\u901A\uFF09", 403);
         }
         this.clearLoginFailures(limitKey);
-        const accessToken = `tacc_${crypto5.randomBytes(32).toString("hex")}`;
-        const refreshToken = `tref_${crypto5.randomBytes(32).toString("hex")}`;
+        const accessToken = `tacc_${crypto6.randomBytes(32).toString("hex")}`;
+        const refreshToken = `tref_${crypto6.randomBytes(32).toString("hex")}`;
         const sessionExpiresAt = now + 24 * 3600 * 1e3;
         const tenantId = Number(raw.id);
         this.db.prepare(`
@@ -32089,7 +32180,7 @@ __export(saasRoutes_exports, {
 });
 import fs7 from "fs";
 import path7 from "path";
-import crypto6 from "crypto";
+import crypto7 from "crypto";
 function getClientMeta(req) {
   const fwd = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
   return {
@@ -32224,7 +32315,7 @@ function createSaasRouter(options) {
           contactEmail: String(req.body?.contactEmail || ""),
           username: String(req.body?.username || ""),
           password: String(req.body?.password || ""),
-          planId: Number(req.body?.planId),
+          planId: req.body?.planId ? Number(req.body.planId) : void 0,
           startAt: req.body?.startAt ? Number(req.body.startAt) : void 0,
           expireAt: req.body?.expireAt ? Number(req.body.expireAt) : void 0,
           durationMonths: req.body?.durationMonths ? Number(req.body.durationMonths) : void 0,
@@ -32328,6 +32419,40 @@ function createSaasRouter(options) {
         Number(req.params.id),
         "ACTIVE",
         String(req.body?.reason || "\u603B\u540E\u53F0\u624B\u52A8\u6062\u590D"),
+        admin.id,
+        meta.ipAddress,
+        meta.userAgent
+      );
+      res.json({ ok: true, tenant, serverTimeMs: Date.now() });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+  router.post("/admin/tenants/:id/disable", requireSuperAdmin, (req, res) => {
+    try {
+      const admin = req.adminUser;
+      const meta = getClientMeta(req);
+      const tenant = saasDb.setTenantStatus(
+        Number(req.params.id),
+        "DISABLED",
+        String(req.body?.reason || "\u603B\u540E\u53F0\u624B\u52A8\u7981\u7528"),
+        admin.id,
+        meta.ipAddress,
+        meta.userAgent
+      );
+      res.json({ ok: true, tenant, serverTimeMs: Date.now() });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+  router.post("/admin/tenants/:id/enable", requireSuperAdmin, (req, res) => {
+    try {
+      const admin = req.adminUser;
+      const meta = getClientMeta(req);
+      const tenant = saasDb.setTenantStatus(
+        Number(req.params.id),
+        "ACTIVE",
+        String(req.body?.reason || "\u603B\u540E\u53F0\u624B\u52A8\u542F\u7528"),
         admin.id,
         meta.ipAddress,
         meta.userAgent
@@ -32720,7 +32845,7 @@ function createSaasRouter(options) {
         return;
       }
       fs7.mkdirSync(avatarsDir, { recursive: true });
-      const safeFilename = `tenant_${t.id}_${Date.now()}_${crypto6.randomBytes(6).toString("hex")}.${mimeInfo.ext}`;
+      const safeFilename = `tenant_${t.id}_${Date.now()}_${crypto7.randomBytes(6).toString("hex")}.${mimeInfo.ext}`;
       fs7.writeFileSync(path7.join(avatarsDir, safeFilename), imageBuffer);
       const profiles = readTenantProfiles();
       const prev = profiles[String(t.id)] || {};
@@ -38761,10 +38886,17 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
   };
 
   // ==================== TikLeap \u5168\u699C\u5355\u81EA\u52A8\u904D\u5386\u914D\u7F6E\u4E0E\u72B6\u6001\u673A ====================
+  const TIKLEAP_CHECKPOINT_KEY = 'gl_tikleap_checkpoint_v2';
   const TIKLEAP_TRAVERSAL_CONFIG = {
+    zones: [
+      { zone: 'A', direction: 'forward', leagues: ['A1', 'A2', 'A3'] },
+      { zone: 'B', direction: 'forward', leagues: ['B1', 'B2', 'B3', 'B4', 'B5'] },
+      { zone: 'C', direction: 'reverse', leagues: ['C5', 'C4', 'C3', 'C2', 'C1'] },
+      { zone: 'D', direction: 'reverse', leagues: ['D5', 'D4', 'D3', 'D2', 'D1'] },
+    ],
     leagues: [
       'A1', 'A2', 'A3',
-      'B5', 'B4', 'B3', 'B2', 'B1',
+      'B1', 'B2', 'B3', 'B4', 'B5',
       'C5', 'C4', 'C3', 'C2', 'C1',
       'D5', 'D4', 'D3', 'D2', 'D1',
     ],
@@ -38772,18 +38904,37 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
     prevArrowSelectors: 'button[aria-label*="prev" i], button[aria-label*="left" i], button[class*="prev" i], button[class*="left" i], [role="button"]',
     nextArrowSelectors: 'button[aria-label*="next" i], button[aria-label*="right" i], button[class*="next" i], button[class*="right" i], [role="button"]',
     leagueRenderTimeoutMs: 8000,
-    maxScrollRoundsPerLeague: 4,
     maxArrowClicksPerLeague: 12,
-    scrollWaitMs: 950,
+    maxRowStepsPerLeague: 120,
+    maxScrollRetries: 3,
+    rowDelayMinMs: 280,
+    rowDelayMaxMs: 620,
+    scrollWaitMinMs: 650,
+    scrollWaitMaxMs: 1150,
     betweenLeagueMinMs: 700,
     betweenLeagueMaxMs: 1300,
   };
 
+  function buildTraversalPlan() {
+    const plan = [];
+    for (const z of TIKLEAP_TRAVERSAL_CONFIG.zones) {
+      for (const league of z.leagues) {
+        plan.push({ zone: z.zone, direction: z.direction, league });
+      }
+    }
+    return plan;
+  }
+
+  const TIKLEAP_PLAN = buildTraversalPlan();
+
   const tikleapState = {
     running: false,
     paused: false,
+    currentZone: '',
+    currentDirection: 'forward',
     currentLeague: '',
     currentIndex: 0,
+    currentRowIndex: 0,
     completedLeagues: [],
     failedLeagues: [],
     leagueStats: {},
@@ -38791,13 +38942,60 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
     lastLog: '',
   };
 
+  function readTikLeapCheckpoint() {
+    try {
+      const raw = hasGmStorage()
+        ? String(GM_getValue(TIKLEAP_CHECKPOINT_KEY, '') || '')
+        : String(window.localStorage ? window.localStorage.getItem(TIKLEAP_CHECKPOINT_KEY) || '' : '');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveTikLeapCheckpoint(patch) {
+    try {
+      const payload = JSON.stringify({
+        currentIndex: patch.currentIndex ?? tikleapState.currentIndex,
+        currentZone: patch.currentZone ?? tikleapState.currentZone,
+        currentLeague: patch.currentLeague ?? tikleapState.currentLeague,
+        currentDirection: patch.currentDirection ?? tikleapState.currentDirection,
+        currentRowIndex: patch.currentRowIndex ?? tikleapState.currentRowIndex,
+        completedLeagues: Array.isArray(patch.completedLeagues) ? patch.completedLeagues : tikleapState.completedLeagues,
+        failedLeagues: Array.isArray(patch.failedLeagues) ? patch.failedLeagues : tikleapState.failedLeagues,
+        collectedCount: tikleapState.dedupMap.size,
+        updatedAt: Date.now(),
+      });
+      if (hasGmStorage()) GM_setValue(TIKLEAP_CHECKPOINT_KEY, payload);
+      else if (window.localStorage) window.localStorage.setItem(TIKLEAP_CHECKPOINT_KEY, payload);
+    } catch {}
+  }
+
+  function clearTikLeapCheckpoint() {
+    try {
+      if (hasGmStorage()) GM_setValue(TIKLEAP_CHECKPOINT_KEY, '');
+      else if (window.localStorage) window.localStorage.removeItem(TIKLEAP_CHECKPOINT_KEY);
+    } catch {}
+  }
+
+  function randomBetween(minMs, maxMs) {
+    const lo = Math.max(50, Math.floor(minMs));
+    const hi = Math.max(lo, Math.floor(maxMs));
+    return lo + Math.floor(Math.random() * (hi - lo + 1));
+  }
+
   function tlLog(msg, level) {
-    tikleapState.lastLog = msg;
+    const zoneTag = tikleapState.currentZone ? '[' + tikleapState.currentZone + '\u533A/' + tikleapState.currentDirection + '] ' : '';
+    const fullMsg = zoneTag + msg;
+    tikleapState.lastLog = fullMsg;
     const prefix = '[\u91D1\u72EETikLeap\u5168\u699C\u904D\u5386] ';
-    if (level === 'warn') console.warn(prefix + msg);
-    else if (level === 'error') console.error(prefix + msg);
-    else console.log(prefix + msg);
-    state.lastStatus = msg;
+    if (level === 'warn') console.warn(prefix + fullMsg);
+    else if (level === 'error') console.error(prefix + fullMsg);
+    else console.log(prefix + fullMsg);
+    state.lastStatus = fullMsg;
   }
 
   function tlSleep(ms) {
@@ -38872,7 +39070,7 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
     try {
       el.scrollIntoView({ behavior: 'auto', inline: 'center', block: 'nearest' });
     } catch {}
-    await tlSleep(150);
+    await tlSleep(180);
     el.click();
     return true;
   }
@@ -38894,15 +39092,14 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
       const revenue = sanitizeMetric(item.todayRevenue || 0);
       const prev = tikleapState.dedupMap.get(key);
       if (!prev) {
-        const merged = {
+        tikleapState.dedupMap.set(key, {
           ...item,
           coins: diamonds,
           todayDiamonds: diamonds,
           todayEarnings: earnings,
           todayRevenue: revenue,
           source: item.source || tag,
-        };
-        tikleapState.dedupMap.set(key, merged);
+        });
         newlyAdded++;
       } else {
         const bestDiamonds = Math.max(prev.todayDiamonds || 0, diamonds);
@@ -38914,6 +39111,91 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
       }
     }
     return newlyAdded;
+  }
+
+  function getTikLeapRowElements() {
+    const trRows = Array.from(document.querySelectorAll('table tbody tr')).filter((el) => {
+      if (el.closest && el.closest('#gl-external-bridge-badge')) return false;
+      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      return Boolean(rect && rect.height >= 24 && rect.width > 120);
+    });
+    if (trRows.length > 0) return trRows;
+    return Array.from(document.querySelectorAll('[role="row"], [class*="row" i], [class*="rank" i]')).filter((el) => {
+      if (el.closest && (el.closest('#gl-external-bridge-badge') || el.closest('header, nav'))) return false;
+      const txt = (el.textContent || '').trim();
+      if (!txt || txt.length > 260) return false;
+      if (!/@[a-zA-Z0-9._]{2,40}/.test(txt)) return false;
+      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      return Boolean(rect && rect.height >= 24 && rect.width > 120);
+    });
+  }
+
+  function isRowFullyVisible(el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    const rect = el.getBoundingClientRect();
+    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    return rect.height > 0 && rect.top >= 0 && rect.bottom <= vh;
+  }
+
+  function estimateRowStepHeight(rows) {
+    if (rows && rows.length > 0) {
+      const sample = rows.slice(0, 6).map((el) => (el.getBoundingClientRect ? el.getBoundingClientRect().height : 0)).filter((h) => h >= 24 && h <= 220);
+      if (sample.length > 0) {
+        const avg = sample.reduce((a, b) => a + b, 0) / sample.length;
+        return Math.max(44, Math.min(180, Math.round(avg)));
+      }
+    }
+    return 72;
+  }
+
+  function extractVisibleTikLeapRows(found) {
+    const temp = new Map();
+    extractTikLeapRows(temp);
+    // \u4E25\u683C\u6838\u9A8C\uFF1A\u53EA\u6709\u5B8C\u5168\u5904\u4E8E\u89C6\u53E3\u5185\uFF08\u4E0D\u88AB\u9876\u90E8/\u5E95\u90E8\u906E\u6321\uFF09\u7684\u4E3B\u64AD\u884C\u624D\u8BB0\u5165\u5F53\u524D\u6B65\u63D0\u53D6\u7ED3\u679C
+    const rowEls = getTikLeapRowElements();
+    if (rowEls.length === 0) {
+      for (const [k, v] of temp.entries()) {
+        if (!found.has(k)) found.set(k, v);
+      }
+      return;
+    }
+    const visibleHandles = new Set();
+    for (const el of rowEls) {
+      if (!isRowFullyVisible(el)) continue;
+      const links = el.querySelectorAll('a[href*="/@"], a[href*="/profile/"], a[href*="tiktok.com/@"]');
+      links.forEach((a) => {
+        const href = a.getAttribute('href') || '';
+        const hm = href.match(/\\/@([a-zA-Z0-9._]{2,40})/) || href.match(/\\/profile\\/([a-zA-Z0-9._]{2,40})/);
+        if (hm && hm[1]) visibleHandles.add(hm[1].toLowerCase());
+      });
+      const txt = (el.textContent || '');
+      const matches = txt.match(/@([a-zA-Z0-9._]{2,40})/g) || [];
+      matches.forEach((m) => visibleHandles.add(m.slice(1).toLowerCase()));
+    }
+    for (const [k, v] of temp.entries()) {
+      if (visibleHandles.size === 0 || visibleHandles.has(k)) {
+        const prev = found.get(k);
+        if (!prev) {
+          found.set(k, v);
+        } else {
+          found.set(k, {
+            ...prev,
+            ...v,
+            coins: Math.max(prev.coins || 0, v.coins || 0),
+            todayDiamonds: Math.max(prev.todayDiamonds || 0, v.todayDiamonds || 0),
+            todayEarnings: Math.max(prev.todayEarnings || 0, v.todayEarnings || 0),
+            todayRevenue: Math.max(prev.todayRevenue || 0, v.todayRevenue || 0),
+          });
+        }
+      }
+    }
+  }
+
+  function getMaxScrollTop() {
+    const docEl = document.documentElement || document.body;
+    const scrollHeight = Math.max(docEl ? docEl.scrollHeight : 0, document.body ? document.body.scrollHeight : 0);
+    const vh = window.innerHeight || (docEl ? docEl.clientHeight : 800);
+    return Math.max(0, scrollHeight - vh);
   }
 
   async function waitForTikLeapRender(leagueCode) {
@@ -38935,91 +39217,194 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
     }
   }
 
-  async function startTikLeapAllLeagues() {
+  async function collectSingleLeagueRowByRow(league, direction) {
+    const leagueFound = new Map();
+    const isReverse = direction === 'reverse';
+    const maxYInit = getMaxScrollTop();
+
+    // \u663E\u5F0F\u65B9\u5411\u5207\u6362\u5B9A\u4F4D\uFF1A\u6B63\u5411(A/B\u533A)\u4ECE\u9876\u90E8\u5F00\u59CB\uFF0C\u53CD\u5411(C/D\u533A)\u5148\u5B9A\u4F4D\u5230\u5E95\u90E8\u518D\u5411\u4E0A\u9010\u884C\u6ED1\u52A8
+    try {
+      window.scrollTo({ top: isReverse ? maxYInit : 0, behavior: 'auto' });
+    } catch {
+      try { window.scrollTo(0, isReverse ? maxYInit : 0); } catch {}
+    }
+    await tlSleep(randomBetween(450, 750));
+
+    let retryCount = 0;
+    let lastCount = 0;
+    let lastScrollY = window.scrollY || 0;
+
+    for (let step = 0; step < TIKLEAP_TRAVERSAL_CONFIG.maxRowStepsPerLeague; step++) {
+      if (!tikleapState.running || state.queueFrozen) break;
+      await waitWhileTikLeapPaused();
+      if (!tikleapState.running) break;
+
+      tikleapState.currentRowIndex = step + 1;
+      const rows = getTikLeapRowElements();
+      const stepPx = estimateRowStepHeight(rows);
+
+      // \u4EC5\u63D0\u53D6\u5B8C\u5168\u53EF\u89C1\u884C
+      extractVisibleTikLeapRows(leagueFound);
+      saveTikLeapCheckpoint({ currentRowIndex: tikleapState.currentRowIndex });
+
+      const currCount = leagueFound.size;
+      const maxY = getMaxScrollTop();
+      const currY = window.scrollY || 0;
+      const atBoundary = isReverse ? currY <= 2 : currY >= Math.max(0, maxY - 2);
+
+      if (atBoundary) {
+        // \u5230\u8FBE\u5206\u533A\u8D77/\u7EC8\u70B9\u540E\u505C\u6B62\u7EE7\u7EED\u6ED1\u52A8\uFF0C\u907F\u514D\u65E0\u6548\u8D8A\u754C\u6EDA\u52A8
+        tlLog('\u699C\u5355 ' + league + ' \u5DF2\u5230\u8FBE' + (isReverse ? '\u9876\u90E8\u7EC8\u70B9' : '\u5E95\u90E8\u7EC8\u70B9') + '\uFF08\u884C\u6B65\u6570 ' + (step + 1) + '\uFF0C\u63D0\u53D6 ' + currCount + ' \u6761\uFF09');
+        break;
+      }
+
+      const delta = isReverse ? -stepPx : stepPx;
+      try {
+        window.scrollBy({ top: delta, behavior: 'auto' });
+      } catch {
+        try { window.scrollBy(0, delta); } catch {}
+      }
+      await tlSleep(randomBetween(TIKLEAP_TRAVERSAL_CONFIG.scrollWaitMinMs, TIKLEAP_TRAVERSAL_CONFIG.scrollWaitMaxMs));
+
+      const afterY = window.scrollY || 0;
+      extractVisibleTikLeapRows(leagueFound);
+      const afterCount = leagueFound.size;
+      const moved = Math.abs(afterY - lastScrollY) > 4;
+
+      if (afterCount > lastCount || moved) {
+        retryCount = 0;
+        lastCount = afterCount;
+        lastScrollY = afterY;
+      } else {
+        retryCount += 1;
+        if (retryCount >= TIKLEAP_TRAVERSAL_CONFIG.maxScrollRetries) {
+          tlLog(
+            '\u699C\u5355 ' + league + ' \u7B2C ' + (step + 1) + ' \u884C\u8FDE\u7EED ' + retryCount + ' \u6B21\u6ED1\u52A8\u65E0\u65B0\u6570\u636E\uFF0C\u8BB0\u5F55\u65E5\u5FD7\u5E76\u5207\u6362\u4E0B\u4E00\u699C\u5355',
+            'warn'
+          );
+          break;
+        }
+        await tlSleep(randomBetween(TIKLEAP_TRAVERSAL_CONFIG.rowDelayMinMs, TIKLEAP_TRAVERSAL_CONFIG.rowDelayMaxMs));
+      }
+
+      await tlSleep(randomBetween(TIKLEAP_TRAVERSAL_CONFIG.rowDelayMinMs, TIKLEAP_TRAVERSAL_CONFIG.rowDelayMaxMs));
+    }
+
+    return leagueFound;
+  }
+
+  async function startTikLeapAllLeagues(opts) {
     if (!isTikLeap) return;
+    const mode = opts && opts.mode ? opts.mode : 'auto';
     if (tikleapState.running) {
       tikleapState.paused = false;
       tlLog('\u5DF2\u6062\u590D\u904D\u5386\u699C\u5355 ' + (tikleapState.currentLeague || ''));
       renderBadge();
       return;
     }
+
+    let startIdx = 0;
+    let prevCompleted = [];
+    let prevFailed = [];
+    if (mode === 'restart') {
+      clearTikLeapCheckpoint();
+      tikleapState.dedupMap.clear();
+    } else if (mode === 'resume') {
+      const ck = readTikLeapCheckpoint();
+      if (ck && Number.isInteger(ck.currentIndex) && ck.currentIndex >= 0 && ck.currentIndex < TIKLEAP_PLAN.length) {
+        startIdx = ck.currentIndex;
+        prevCompleted = Array.isArray(ck.completedLeagues) ? ck.completedLeagues : [];
+        prevFailed = Array.isArray(ck.failedLeagues) ? ck.failedLeagues : [];
+      }
+    }
+
     tikleapState.running = true;
     tikleapState.paused = false;
-    tikleapState.currentIndex = 0;
-    tikleapState.completedLeagues = [];
-    tikleapState.failedLeagues = [];
+    tikleapState.currentIndex = startIdx;
+    tikleapState.currentRowIndex = 0;
+    tikleapState.completedLeagues = prevCompleted;
+    tikleapState.failedLeagues = prevFailed;
     tikleapState.leagueStats = {};
-    tlLog('\u5F00\u59CB\u81EA\u52A8\u904D\u5386\u5168\u90E8 18 \u4E2A\u699C\u5355 (A1~A3, B5~B1, C5~C1, D5~D1)...');
+
+    tlLog(
+      (startIdx > 0 ? '\u4ECE\u65AD\u70B9 ' + TIKLEAP_PLAN[startIdx].league + ' \u7EED\u8DD1' : '\u4ECE A1 \u542F\u52A8\u5168\u699C\u904D\u5386') +
+        '\uFF08\u987A\u5E8F\uFF1AA1\u2192A3 \u6B63\u5411 \xB7 B1\u2192B5 \u6B63\u5411 \xB7 C5\u2192C1 \u53CD\u5411 \xB7 D5\u2192D1 \u53CD\u5411\uFF09'
+    );
     renderBadge();
 
     try {
-      for (let idx = 0; idx < TIKLEAP_TRAVERSAL_CONFIG.leagues.length; idx++) {
+      let prevZone = startIdx > 0 ? TIKLEAP_PLAN[startIdx - 1].zone : '';
+      let prevDirection = startIdx > 0 ? TIKLEAP_PLAN[startIdx - 1].direction : 'forward';
+
+      for (let idx = startIdx; idx < TIKLEAP_PLAN.length; idx++) {
         if (!tikleapState.running || state.queueFrozen) break;
         await waitWhileTikLeapPaused();
         if (!tikleapState.running) break;
 
-        const league = TIKLEAP_TRAVERSAL_CONFIG.leagues[idx];
-        tikleapState.currentIndex = idx + 1;
+        const step = TIKLEAP_PLAN[idx];
+        const { zone, direction, league } = step;
+
+        if (prevZone && prevZone !== zone && prevDirection !== direction) {
+          tlLog('\u5206\u533A\u5207\u6362 ' + prevZone + '\u2192' + zone + '\uFF1A\u6ED1\u52A8\u65B9\u5411\u5207\u6362\u4E3A ' + (direction === 'reverse' ? '\u53CD\u5411\uFF08\u5E95\u90E8\u2192\u9876\u90E8\uFF09' : '\u6B63\u5411\uFF08\u9876\u90E8\u2192\u5E95\u90E8\uFF09'));
+        }
+        prevZone = zone;
+        prevDirection = direction;
+
+        tikleapState.currentIndex = idx;
+        tikleapState.currentZone = zone;
+        tikleapState.currentDirection = direction;
         tikleapState.currentLeague = league;
-        tlLog('[' + (idx + 1) + '/' + TIKLEAP_TRAVERSAL_CONFIG.leagues.length + '] \u6B63\u5728\u5207\u6362\u699C\u5355 ' + league + ' ...');
+        tikleapState.currentRowIndex = 0;
+        saveTikLeapCheckpoint({ currentIndex: idx, currentZone: zone, currentLeague: league, currentDirection: direction, currentRowIndex: 0 });
+        tlLog('[' + (idx + 1) + '/' + TIKLEAP_PLAN.length + '] \u6B63\u5728\u5207\u6362\u699C\u5355 ' + league + ' ...');
         renderBadge();
 
         try {
           const selected = await revealAndSelectLeague(league);
           if (!selected) {
-            tikleapState.failedLeagues.push(league);
+            if (!tikleapState.failedLeagues.includes(league)) tikleapState.failedLeagues.push(league);
             tlLog('\u672A\u627E\u5230\u699C\u5355\u6309\u94AE ' + league + '\uFF0C\u5DF2\u8DF3\u8FC7\u5E76\u7EE7\u7EED\u4E0B\u4E00\u699C\u5355', 'warn');
+            saveTikLeapCheckpoint({ currentIndex: idx + 1 });
             renderBadge();
             continue;
           }
 
-          await tlSleep(650);
+          await tlSleep(randomBetween(550, 850));
           await waitForTikLeapRender(league);
 
-          const leagueFound = new Map();
-          for (let sRound = 0; sRound < TIKLEAP_TRAVERSAL_CONFIG.maxScrollRoundsPerLeague; sRound++) {
-            if (!tikleapState.running || state.queueFrozen) break;
-            await waitWhileTikLeapPaused();
-            extractTikLeapRows(leagueFound);
-            try {
-              window.scrollBy(0, Math.max(500, Math.floor(window.innerHeight * 0.85)));
-            } catch {}
-            await tlSleep(TIKLEAP_TRAVERSAL_CONFIG.scrollWaitMs);
-          }
-          extractTikLeapRows(leagueFound);
-          try {
-            window.scrollTo(0, 0);
-          } catch {}
-
+          const leagueFound = await collectSingleLeagueRowByRow(league, direction);
+          // \u7EDF\u4E00\u6309\u89C4\u8303\u5316\u7528\u6237\u540D\u53BB\u91CD\u5E76\u5E26\u4E0A\u699C\u5355\u6765\u6E90\u6807\u7B7E
           const rows = Array.from(leagueFound.values()).map((r) => ({
             ...r,
             source: 'TikLeap \xB7 ' + league,
           }));
           const newlyAdded = mergeTikLeapDedup(rows, league);
           tikleapState.leagueStats[league] = { total: rows.length, newlyAdded };
-          tikleapState.completedLeagues.push(league);
+          if (!tikleapState.completedLeagues.includes(league)) tikleapState.completedLeagues.push(league);
           if (rows.length > 0) {
             flushLiveItems(rows);
           }
+          saveTikLeapCheckpoint({ currentIndex: idx + 1, currentRowIndex: 0 });
           tlLog('\u5B8C\u6210\u699C\u5355 ' + league + '\uFF1A\u63D0\u53D6 ' + rows.length + ' \u6761\uFF08\u65B0\u589E\u53BB\u91CD ' + newlyAdded + '\uFF0C\u7D2F\u8BA1 ' + tikleapState.dedupMap.size + '\uFF09');
           renderBadge();
         } catch (err) {
-          tikleapState.failedLeagues.push(league);
+          if (!tikleapState.failedLeagues.includes(league)) tikleapState.failedLeagues.push(league);
           tlLog('\u699C\u5355 ' + league + ' \u6293\u53D6\u5F02\u5E38\uFF0C\u5DF2\u8DF3\u8FC7\uFF1A' + (err && err.message ? err.message : String(err)), 'error');
+          saveTikLeapCheckpoint({ currentIndex: idx + 1 });
           renderBadge();
         }
 
-        const waitMs =
-          TIKLEAP_TRAVERSAL_CONFIG.betweenLeagueMinMs +
-          Math.floor(Math.random() * (TIKLEAP_TRAVERSAL_CONFIG.betweenLeagueMaxMs - TIKLEAP_TRAVERSAL_CONFIG.betweenLeagueMinMs));
-        await tlSleep(waitMs);
+        await tlSleep(randomBetween(TIKLEAP_TRAVERSAL_CONFIG.betweenLeagueMinMs, TIKLEAP_TRAVERSAL_CONFIG.betweenLeagueMaxMs));
       }
 
       if (tikleapState.running) {
+        clearTikLeapCheckpoint();
         tlLog(
-          '\u5168\u699C\u904D\u5386\u5B8C\u6210\uFF1A\u6210\u529F ' +
+          '\u5168\u699C\u904D\u5386\u5B8C\u6210\uFF08\u5DF2\u5230\u8FBE D1 \u7EC8\u70B9\uFF09\uFF1A\u6210\u529F ' +
             tikleapState.completedLeagues.length +
-            '/18\uFF0C\u8DF3\u8FC7 ' +
+            '/' +
+            TIKLEAP_PLAN.length +
+            '\uFF0C\u8DF3\u8FC7 ' +
             tikleapState.failedLeagues.length +
             '\uFF0C\u53BB\u91CD\u7D2F\u8BA1 ' +
             tikleapState.dedupMap.size +
@@ -39037,19 +39422,24 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
   function toggleTikLeapPause() {
     if (!tikleapState.running) return;
     tikleapState.paused = !tikleapState.paused;
-    tlLog(tikleapState.paused ? '\u5DF2\u6682\u505C\u904D\u5386\uFF08\u5F53\u524D\u699C\u5355 ' + tikleapState.currentLeague + '\uFF09' : '\u5DF2\u7EE7\u7EED\u904D\u5386\u699C\u5355 ' + tikleapState.currentLeague);
+    saveTikLeapCheckpoint({ currentIndex: tikleapState.currentIndex, currentRowIndex: tikleapState.currentRowIndex });
+    tlLog(tikleapState.paused ? '\u5DF2\u6682\u505C\u904D\u5386\uFF08\u5F53\u524D\u699C\u5355 ' + tikleapState.currentLeague + '\uFF0C\u65AD\u70B9\u5DF2\u4FDD\u5B58\uFF09' : '\u5DF2\u7EE7\u7EED\u904D\u5386\u699C\u5355 ' + tikleapState.currentLeague);
     renderBadge();
   }
 
   pageWin.startTikLeapAllLeagues = startTikLeapAllLeagues;
+  pageWin.resumeTikLeapFromCheckpoint = () => startTikLeapAllLeagues({ mode: 'resume' });
+  pageWin.restartTikLeapFromA1 = () => startTikLeapAllLeagues({ mode: 'restart' });
   pageWin.pauseTikLeapAllLeagues = () => {
     tikleapState.paused = true;
+    saveTikLeapCheckpoint({ currentIndex: tikleapState.currentIndex, currentRowIndex: tikleapState.currentRowIndex });
     renderBadge();
   };
   pageWin.stopTikLeapAllLeagues = () => {
     tikleapState.running = false;
     tikleapState.paused = false;
-    tlLog('\u5DF2\u624B\u52A8\u505C\u6B62\u5168\u699C\u904D\u5386');
+    saveTikLeapCheckpoint({ currentIndex: tikleapState.currentIndex, currentRowIndex: tikleapState.currentRowIndex });
+    tlLog('\u5DF2\u624B\u52A8\u505C\u6B62\u5168\u699C\u904D\u5386\uFF08\u65AD\u70B9\u5DF2\u4FDD\u7559\uFF0C\u53EF\u7EE7\u7EED\u7EED\u8DD1\uFF09');
     renderBadge();
   };
 
@@ -41035,20 +41425,6 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
         ? '#f87171'
         : '#fbbf24';
 
-    const controlButtons = isBackstage
-      ? (autoState.stopped || autoState.pausedForCaptcha
-          ? '<button id="gl-btn-resume" style="flex:1;background:#059669;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">' +
-            (autoState.pausedForCaptcha ? '\u4EBA\u5DE5\u5DF2\u5904\u7406\xB7\u7EE7\u7EED' : '\u6062\u590D\u81EA\u52A8\u9080\u8BF7') +
-            '</button>'
-          : '<button id="gl-btn-stop" style="flex:1;background:#dc2626;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">\u7EC8\u6B62 (stopAutoInvite)</button>')
-      : isTikLeap
-      ? (tikleapState.running
-          ? '<button id="gl-btn-tl-pause" style="flex:1;background:#0284c7;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">' +
-            (tikleapState.paused ? '\u7EE7\u7EED\u904D\u5386' : '\u6682\u505C\u904D\u5386') +
-            '</button><button id="gl-btn-tl-stop" style="background:#dc2626;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">\u505C\u6B62</button>'
-          : '<button id="gl-btn-tl-all" style="flex:1;background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">\u5168\u699C\u904D\u5386(18)</button><button id="gl-btn-sync" style="background:#334155;color:#f8fafc;border:0;padding:4px 8px;font-size:11px;cursor:pointer;">\u6293\u5F53\u524D\u9875</button>')
-      : '<button id="gl-btn-sync" style="flex:1;background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">\u6293\u53D6\u5F53\u524D\u9875\u9762</button>';
-
     const escBadgeHtml = (s) =>
       String(s || '')
         .replace(/&/g, '&amp;')
@@ -41056,6 +41432,33 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
+
+    const controlButtons = isBackstage
+      ? (autoState.stopped || autoState.pausedForCaptcha
+          ? '<button id="gl-btn-resume" style="flex:1;background:#059669;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">' +
+            (autoState.pausedForCaptcha ? '\u4EBA\u5DE5\u5DF2\u5904\u7406\xB7\u7EE7\u7EED' : '\u6062\u590D\u81EA\u52A8\u9080\u8BF7') +
+            '</button>'
+          : '<button id="gl-btn-stop" style="flex:1;background:#dc2626;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">\u7EC8\u6B62 (stopAutoInvite)</button>')
+      : isTikLeap
+      ? (() => {
+          const ck = readTikLeapCheckpoint();
+          if (tikleapState.running) {
+            return (
+              '<button id="gl-btn-tl-pause" style="flex:1;background:#0284c7;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">' +
+              (tikleapState.paused ? '\u7EE7\u7EED\u904D\u5386' : '\u6682\u505C\u904D\u5386') +
+              '</button><button id="gl-btn-tl-stop" style="background:#dc2626;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">\u505C\u6B62</button>'
+            );
+          }
+          if (ck && ck.currentLeague && ck.currentIndex > 0 && ck.currentIndex < TIKLEAP_PLAN.length) {
+            return (
+              '<button id="gl-btn-tl-resume" style="flex:1;background:#10b981;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">\u7EED\u8DD1(' +
+              escBadgeHtml(ck.currentLeague) +
+              ')</button><button id="gl-btn-tl-restart" style="background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">\u4ECEA1\u91CD\u6765</button>'
+            );
+          }
+          return '<button id="gl-btn-tl-all" style="flex:1;background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">\u5168\u699C\u904D\u5386(18)</button><button id="gl-btn-sync" style="background:#334155;color:#f8fafc;border:0;padding:4px 8px;font-size:11px;cursor:pointer;">\u6293\u5F53\u524D\u9875</button>';
+        })()
+      : '<button id="gl-btn-sync" style="flex:1;background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">\u6293\u53D6\u5F53\u524D\u9875\u9762</button>';
 
     badgeEl.innerHTML =
       '<div style="display:flex;justify-content:space-between;align-items:center;font-weight:700;">' +
@@ -41066,13 +41469,14 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
       (isBackstage
         ? '<div style="font-size:11px;color:#f6e090;">\u9636\u6BB5: ' + escBadgeHtml(autoState.phase) + ' \xB7 \u6279\u6B21 ' + autoState.loopCount + '</div>'
         : isTikLeap
-        ? '<div style="font-size:11px;color:#f6e090;">\u699C\u5355: ' +
+        ? '<div style="font-size:11px;color:#f6e090;">' +
+          (tikleapState.currentZone ? escBadgeHtml(tikleapState.currentZone + '\u533A(' + (tikleapState.currentDirection === 'reverse' ? '\u53CD\u5411' : '\u6B63\u5411') + ') ') : '') +
+          '\u699C\u5355: ' +
           escBadgeHtml(tikleapState.currentLeague || '\u5F85\u542F\u52A8') +
+          (tikleapState.currentRowIndex > 0 ? ' \xB7 \u884C#' + tikleapState.currentRowIndex : '') +
           ' \xB7 \u5B8C\u6210 ' +
           tikleapState.completedLeagues.length +
-          '/18 \xB7 \u8DF3\u8FC7 ' +
-          tikleapState.failedLeagues.length +
-          ' \xB7 \u53BB\u91CD ' +
+          '/18 \xB7 \u53BB\u91CD ' +
           tikleapState.dedupMap.size +
           '</div>'
         : '') +
@@ -41093,7 +41497,15 @@ function buildExternalBrowserBridgeScript(serverOrigin) {
     }
     const tlAllBtn = badgeEl.querySelector('#gl-btn-tl-all');
     if (tlAllBtn) {
-      tlAllBtn.onclick = () => { void startTikLeapAllLeagues(); };
+      tlAllBtn.onclick = () => { void startTikLeapAllLeagues({ mode: 'restart' }); };
+    }
+    const tlResumeBtn = badgeEl.querySelector('#gl-btn-tl-resume');
+    if (tlResumeBtn) {
+      tlResumeBtn.onclick = () => { void startTikLeapAllLeagues({ mode: 'resume' }); };
+    }
+    const tlRestartBtn = badgeEl.querySelector('#gl-btn-tl-restart');
+    if (tlRestartBtn) {
+      tlRestartBtn.onclick = () => { void startTikLeapAllLeagues({ mode: 'restart' }); };
     }
     const tlPauseBtn = badgeEl.querySelector('#gl-btn-tl-pause');
     if (tlPauseBtn) {
@@ -44193,7 +44605,26 @@ async function startServer() {
         }
       };
     }
-    const rawItems = Array.isArray(body?.items) ? body.items : [];
+    const rawItemsInput = Array.isArray(body?.items) ? body.items : [];
+    const rawDedupMap = /* @__PURE__ */ new Map();
+    for (const entry of rawItemsInput) {
+      const rawHandle = String(entry?.displayId || entry?.username || entry?.handle || "").trim().replace(/^@/, "").toLowerCase();
+      if (!rawHandle) continue;
+      if (!rawDedupMap.has(rawHandle)) {
+        rawDedupMap.set(rawHandle, entry);
+      } else {
+        const prev = rawDedupMap.get(rawHandle);
+        rawDedupMap.set(rawHandle, {
+          ...prev,
+          ...entry,
+          coins: Math.max(Number(prev.coins || 0), Number(entry.coins || 0)),
+          todayDiamonds: Math.max(Number(prev.todayDiamonds || 0), Number(entry.todayDiamonds || 0)),
+          todayEarnings: Math.max(Number(prev.todayEarnings || 0), Number(entry.todayEarnings || 0)),
+          todayRevenue: Math.max(Number(prev.todayRevenue || 0), Number(entry.todayRevenue || 0))
+        });
+      }
+    }
+    const rawItems = Array.from(rawDedupMap.values());
     const discardHandlesInput = Array.isArray(body?.discardHandles) ? body.discardHandles.map((h) => String(h || "").trim().replace(/^@/, "").toLowerCase()).filter(Boolean) : [];
     const proxyLabel = `${store.config.pcCountryCode} (${store.config.pcProxyIp || "\u5916\u7F6EChrome"})`;
     let processedCount = 0;
@@ -44407,21 +44838,44 @@ async function startServer() {
     }
     const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
     const minCoins = Math.max(0, Number(store.config.minCoins) || 0);
-    const validHandles = rawItems.map((item) => ({
-      displayId: String(item.displayId || "").trim().replace(/^@/, ""),
-      nickname: String(item.nickname || item.displayId || "").trim(),
-      followers: Number(item.followers || 0),
-      following: Number(item.following || 0),
-      viewers: Number(item.viewers || 0),
-      coins: Math.max(Number(item.coins || 0), Number(item.todayDiamonds || 0)),
-      todayDiamonds: Math.max(0, Number(item.todayDiamonds ?? item.coins ?? 0)),
-      todayEarnings: Math.max(0, Number(item.todayEarnings || 0)),
-      todayRevenue: Math.max(0, Number(item.todayRevenue || 0)),
-      country: String(store.config.pcCountryCode || item.country || "").toUpperCase().slice(0, 4),
-      region: store.config.region || DEFAULT_COLLECT_REGION,
-      source: String(item.source || "TikLeap \u91C7\u96C6\u9875"),
-      streamType: String(item.streamType || "")
-    })).filter((x) => isValidTikTokHandle(x.displayId));
+    const liveDedupMap = /* @__PURE__ */ new Map();
+    for (const item of rawItems) {
+      const normalized = {
+        displayId: String(item.displayId || "").trim().replace(/^@/, ""),
+        nickname: String(item.nickname || item.displayId || "").trim(),
+        followers: Number(item.followers || 0),
+        following: Number(item.following || 0),
+        viewers: Number(item.viewers || 0),
+        coins: Math.max(Number(item.coins || 0), Number(item.todayDiamonds || 0)),
+        todayDiamonds: Math.max(0, Number(item.todayDiamonds ?? item.coins ?? 0)),
+        todayEarnings: Math.max(0, Number(item.todayEarnings || 0)),
+        todayRevenue: Math.max(0, Number(item.todayRevenue || 0)),
+        country: String(store.config.pcCountryCode || item.country || "").toUpperCase().slice(0, 4),
+        region: store.config.region || DEFAULT_COLLECT_REGION,
+        source: String(item.source || "TikLeap \u91C7\u96C6\u9875"),
+        streamType: String(item.streamType || "")
+      };
+      if (!isValidTikTokHandle(normalized.displayId)) continue;
+      const key = normalized.displayId.toLowerCase();
+      const prev = liveDedupMap.get(key);
+      if (!prev) {
+        liveDedupMap.set(key, normalized);
+      } else {
+        liveDedupMap.set(key, {
+          ...prev,
+          nickname: normalized.nickname || prev.nickname,
+          followers: Math.max(prev.followers, normalized.followers),
+          following: Math.max(prev.following, normalized.following),
+          viewers: Math.max(prev.viewers, normalized.viewers),
+          coins: Math.max(prev.coins, normalized.coins),
+          todayDiamonds: Math.max(prev.todayDiamonds, normalized.todayDiamonds),
+          todayEarnings: Math.max(prev.todayEarnings, normalized.todayEarnings),
+          todayRevenue: Math.max(prev.todayRevenue, normalized.todayRevenue),
+          source: normalized.source || prev.source
+        });
+      }
+    }
+    const validHandles = Array.from(liveDedupMap.values());
     const cleaned = validHandles.filter((x) => x.coins >= minCoins);
     const filteredOutByCoins = validHandles.length - cleaned.length;
     const result = ingestRealStreamers(cleaned, { skipFilters: true });

@@ -3,11 +3,8 @@ import { Lock, Smartphone, ArrowRight, Radio, ShieldCheck, Users, Download } fro
 import type { AuthUser } from '../dispatchTypes';
 import {
   getSavedAdminLogins,
-  saveStaffLoginProfile,
   saveUnifiedLoginProfile,
   setAdminToken,
-  setStaffToken,
-  setTenantToken,
   type SavedLoginProfile,
 } from '../authClient';
 
@@ -55,8 +52,8 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({
         return;
       }
 
-      // 1. 优先校验总管理员 / 员工账号（保持原有接口不变）
-      const empRes = await fetch('/api/auth/login', {
+      // 仅校验总后台管理员账号（与子后台 tenants 登录完全分离）
+      const adminRes = await fetch('/api/auth/admin/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -64,20 +61,10 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({
           password,
         }),
       });
-      const empData = await empRes.json().catch(() => ({}));
+      const adminData = await adminRes.json().catch(() => ({}));
 
-      if (empRes.ok && empData?.user) {
-        const user = empData.user as AuthUser;
-        if (user.role === 'staff') {
-          saveStaffLoginProfile({
-            username: user.username || cleanUser,
-            password,
-            displayName: user.displayName,
-          });
-          setStaffToken(empData.token);
-          onSwitchToStaffPortal();
-          return;
-        }
+      if (adminRes.ok && adminData?.user?.role === 'admin' && adminData?.token) {
+        const user = adminData.user as AuthUser;
         const updated = saveUnifiedLoginProfile({
           username: user.username || cleanUser,
           password,
@@ -85,62 +72,20 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({
           role: 'admin',
         });
         setSavedLogins(updated);
-        setAdminToken(empData.token);
+        setAdminToken(adminData.token);
         onLoginSuccess(user);
         return;
       }
 
-      // 若是禁用/限流状态，直接给出明确原因，不再重复穿透到租户登录
-      if (empRes.status === 403 || empRes.status === 429) {
+      if (adminRes.status === 403 || adminRes.status === 429) {
         setError(
-          empData?.error ||
-            (empRes.status === 429 ? '登录失败次数过多，请 5 分钟后再试' : '该账号已被禁用或无权登录')
+          adminData?.error ||
+            (adminRes.status === 429 ? '登录失败次数过多，请 5 分钟后再试' : '该账号已被禁用或无权登录总后台')
         );
         return;
       }
 
-      // 2. 自动尝试子后台租户账号登录（保持原有接口不变）
-      const tenantRes = await fetch('/api/tenant/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: cleanUser,
-          password,
-        }),
-      });
-      const tenantData = await tenantRes.json().catch(() => ({}));
-
-      if (tenantRes.ok && tenantData?.accessToken) {
-        const tInfo = tenantData.tenant;
-        const updated = saveUnifiedLoginProfile({
-          username: tInfo?.username || cleanUser,
-          password,
-          displayName: tInfo?.displayName || tInfo?.tenantName || cleanUser,
-          role: 'tenant',
-        });
-        setSavedLogins(updated);
-        setTenantToken(tenantData.accessToken);
-        onSwitchToTenantPortal();
-        return;
-      }
-
-      // 若子后台账号返回 403（过期 / 停用 / 暂停 / 凭证清零），直接展示精确原因
-      if (tenantRes.status === 403) {
-        const codeLabel =
-          tenantData?.code === 'ERR_TENANT_EXPIRED'
-            ? '订阅已到期，请联系平台续费'
-            : tenantData?.code === 'ERR_CREDENTIAL_CLEARED'
-            ? '账号凭证已清零或待重新开通，请联系总后台'
-            : tenantData?.code === 'ERR_TENANT_DISABLED'
-            ? '账号已被停用，请联系平台运营'
-            : tenantData?.code === 'ERR_TENANT_SUSPENDED'
-            ? '账号已被暂停使用，请联系平台运营'
-            : '';
-        setError(tenantData?.error || codeLabel || '账号状态异常，请联系管理员');
-        return;
-      }
-
-      setError(tenantData?.error || empData?.error || '账号或密码错误');
+      setError(adminData?.error || '账号或密码错误');
     } catch {
       setError('网络请求异常，请确认服务正在运行');
     } finally {
@@ -261,11 +206,11 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({
               <div className="flex items-center gap-2 text-[#f6e090]">
                 <Lock className="w-4 h-4 shrink-0 text-[#d4af37]" />
                 <h2 className="text-lg font-extrabold tracking-tight text-white">
-                  账号密码登录
+                  总后台管理员登录
                 </h2>
               </div>
               <p className="text-xs text-slate-400 leading-relaxed">
-                输入您的账号与密码后系统自动识别身份，分别进入总管理后台、子后台或员工工作台。
+                仅限平台总管理员登录，用于创建与管理子后台账户。业务操作请使用子后台独立入口。
               </p>
             </div>
 
@@ -335,8 +280,15 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({
                 />
               </div>
 
-              <div className="flex items-center justify-between text-[11px] text-emerald-300/90">
-                <span>✓ 自动识别身份（总后台 / 子后台 / 员工端）</span>
+              <div className="flex items-center justify-between text-[11px] text-[#f6e090]/90">
+                <span>✓ 独立总后台鉴权通道</span>
+                <button
+                  type="button"
+                  onClick={onSwitchToTenantPortal}
+                  className="underline hover:text-white cursor-pointer"
+                >
+                  前往子后台登录 (/tenant)
+                </button>
               </div>
 
               <button
@@ -344,13 +296,13 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({
                 disabled={loading}
                 className="w-full h-11 bg-gradient-to-r from-[#b8860b] via-[#d4af37] to-[#f3e5ab] hover:brightness-110 disabled:opacity-50 text-slate-950 text-xs font-bold transition-all cursor-pointer shadow-lg"
               >
-                {loading ? '正在验证身份...' : '登录'}
+                {loading ? '正在验证身份...' : '登录总后台'}
               </button>
             </form>
           </div>
 
           <div className="pt-4 border-t border-[#222738] space-y-1.5 text-[11px] text-slate-400 leading-relaxed">
-            <div>提示：员工手机浏览器也可直接访问 <span className="font-mono text-[#f6e090]">/mobile</span> 或 <span className="font-mono text-[#f6e090]">/staff</span>。</div>
+            <div>子后台账户请前往 <span className="font-mono text-[#f6e090]">/tenant</span> 登录；员工手机端请访问 <span className="font-mono text-[#f6e090]">/staff</span>。</div>
           </div>
         </section>
       </main>

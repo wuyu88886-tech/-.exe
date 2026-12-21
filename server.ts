@@ -2119,7 +2119,30 @@ async function startServer() {
       };
     }
 
-    const rawItems = Array.isArray(body?.items) ? (body.items as Array<Record<string, unknown>>) : [];
+    const rawItemsInput = Array.isArray(body?.items) ? (body.items as Array<Record<string, unknown>>) : [];
+    // 第一层：单批次内存按规范化小写用户名去重（避免同批重复提交）
+    const rawDedupMap = new Map<string, Record<string, unknown>>();
+    for (const entry of rawItemsInput) {
+      const rawHandle = String(entry?.displayId || entry?.username || entry?.handle || '')
+        .trim()
+        .replace(/^@/, '')
+        .toLowerCase();
+      if (!rawHandle) continue;
+      if (!rawDedupMap.has(rawHandle)) {
+        rawDedupMap.set(rawHandle, entry);
+      } else {
+        const prev = rawDedupMap.get(rawHandle)!;
+        rawDedupMap.set(rawHandle, {
+          ...prev,
+          ...entry,
+          coins: Math.max(Number(prev.coins || 0), Number(entry.coins || 0)),
+          todayDiamonds: Math.max(Number(prev.todayDiamonds || 0), Number(entry.todayDiamonds || 0)),
+          todayEarnings: Math.max(Number(prev.todayEarnings || 0), Number(entry.todayEarnings || 0)),
+          todayRevenue: Math.max(Number(prev.todayRevenue || 0), Number(entry.todayRevenue || 0)),
+        });
+      }
+    }
+    const rawItems = Array.from(rawDedupMap.values());
     const discardHandlesInput = Array.isArray(body?.discardHandles)
       ? (body.discardHandles as unknown[]).map((h) => String(h || '').trim().replace(/^@/, '').toLowerCase()).filter(Boolean)
       : [];
@@ -2388,8 +2411,10 @@ async function startServer() {
 
     const rawItems = Array.isArray(req.body?.items) ? (req.body.items as DiscoveredStreamerRaw[]) : [];
     const minCoins = Math.max(0, Number(store.config.minCoins) || 0);
-    const validHandles = rawItems
-      .map((item) => ({
+    // 第一层：单批次内存按规范化小写用户名去重，保留最高指标
+    const liveDedupMap = new Map<string, ReturnType<typeof Object.assign>>();
+    for (const item of rawItems) {
+      const normalized = {
         displayId: String(item.displayId || '').trim().replace(/^@/, ''),
         nickname: String(item.nickname || item.displayId || '').trim(),
         followers: Number(item.followers || 0),
@@ -2403,8 +2428,42 @@ async function startServer() {
         region: store.config.region || DEFAULT_COLLECT_REGION,
         source: String(item.source || 'TikLeap 采集页'),
         streamType: String(item.streamType || ''),
-      }))
-      .filter((x) => isValidTikTokHandle(x.displayId));
+      };
+      if (!isValidTikTokHandle(normalized.displayId)) continue;
+      const key = normalized.displayId.toLowerCase();
+      const prev = liveDedupMap.get(key) as typeof normalized | undefined;
+      if (!prev) {
+        liveDedupMap.set(key, normalized);
+      } else {
+        liveDedupMap.set(key, {
+          ...prev,
+          nickname: normalized.nickname || prev.nickname,
+          followers: Math.max(prev.followers, normalized.followers),
+          following: Math.max(prev.following, normalized.following),
+          viewers: Math.max(prev.viewers, normalized.viewers),
+          coins: Math.max(prev.coins, normalized.coins),
+          todayDiamonds: Math.max(prev.todayDiamonds, normalized.todayDiamonds),
+          todayEarnings: Math.max(prev.todayEarnings, normalized.todayEarnings),
+          todayRevenue: Math.max(prev.todayRevenue, normalized.todayRevenue),
+          source: normalized.source || prev.source,
+        });
+      }
+    }
+    const validHandles = Array.from(liveDedupMap.values()) as Array<{
+      displayId: string;
+      nickname: string;
+      followers: number;
+      following: number;
+      viewers: number;
+      coins: number;
+      todayDiamonds: number;
+      todayEarnings: number;
+      todayRevenue: number;
+      country: string;
+      region: string;
+      source: string;
+      streamType: string;
+    }>;
 
     const cleaned = validHandles.filter((x) => x.coins >= minCoins);
     const filteredOutByCoins = validHandles.length - cleaned.length;

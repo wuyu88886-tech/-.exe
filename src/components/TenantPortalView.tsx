@@ -645,11 +645,11 @@ export const TenantPortalView: React.FC<TenantPortalViewProps> = ({
             { id: 'streamers', label: `主播数据 (${streamers.length})`, icon: Users },
             {
               id: 'notifications',
-              label: `通知与记录${unreadCount > 0 ? ` (${unreadCount})` : ''}`,
+              label: `运行日志${unreadCount > 0 ? ` (${unreadCount})` : ''}`,
               icon: Bell,
             },
             { id: 'profile', label: '个人资料', icon: UserCircle2 },
-            { id: 'security', label: '账号安全', icon: Lock },
+            { id: 'security', label: '修改密码', icon: Lock },
           ].map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;

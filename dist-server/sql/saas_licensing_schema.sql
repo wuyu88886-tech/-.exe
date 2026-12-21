@@ -199,6 +199,7 @@ CREATE TABLE IF NOT EXISTS tenant_streamers (
   UNIQUE(tenant_id, streamer_uid)
 );
 CREATE INDEX IF NOT EXISTS idx_tstr_tenant ON tenant_streamers(tenant_id, updated_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tstr_tenant_uid_ci ON tenant_streamers(tenant_id, lower(trim(streamer_uid)));
 
 -- 12. 租户采集任务表 (tenant_tasks)
 CREATE TABLE IF NOT EXISTS tenant_tasks (

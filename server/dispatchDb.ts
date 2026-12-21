@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { createCompatibleSqliteDb } from './sqliteAdapter.ts';
 import type { CompatibleSqliteDb } from './sqliteAdapter.ts';
+import { hashPasswordUnified, verifyPasswordUnified } from './passwordHash.ts';
 import type { StreamerRecord } from '../src/types.ts';
 import type {
   AuthUser,
@@ -32,25 +33,12 @@ export function formatDateTimeText(ms: number | null | undefined): string {
   )}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
 
-function hashPassword(password: string, salt?: string): string {
-  const actualSalt = salt || crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, actualSalt, 64).toString('hex');
-  return `${actualSalt}:${derived}`;
+function hashPassword(password: string): string {
+  return hashPasswordUnified(password);
 }
 
 function verifyPassword(password: string, storedHash: string): boolean {
-  const parts = (storedHash || '').split(':');
-  if (parts.length !== 2) return false;
-  const [salt, expectedHex] = parts;
-  const actualHex = crypto.scryptSync(password, salt, 64).toString('hex');
-  try {
-    return crypto.timingSafeEqual(
-      Buffer.from(actualHex, 'hex'),
-      Buffer.from(expectedHex, 'hex')
-    );
-  } catch {
-    return false;
-  }
+  return verifyPasswordUnified(password, storedHash);
 }
 
 const DEFAULT_INVITE_SCRIPT =
@@ -256,6 +244,24 @@ export class DispatchDatabaseService {
       CREATE INDEX IF NOT EXISTS idx_sa_tenant ON streamer_assignments(tenant_id);
       CREATE INDEX IF NOT EXISTS idx_dl_tenant ON dispatch_logs(tenant_id);
       CREATE INDEX IF NOT EXISTS idx_eol_tenant ON employee_operation_logs(tenant_id);
+    `);
+
+    // 幂等存量去重：按 (tenant_id, lower(trim(streamer_uid))) 仅保留最新一条记录，再建立大小写不敏感唯一索引
+    this.db.exec(`
+      DELETE FROM streamer_assignments
+      WHERE id NOT IN (
+        SELECT keep_id FROM (
+          SELECT id AS keep_id,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY tenant_id, lower(trim(streamer_uid))
+                   ORDER BY updated_at_ms DESC, id DESC
+                 ) AS rn
+          FROM streamer_assignments
+        )
+        WHERE rn = 1
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_sa_tenant_uid_ci
+        ON streamer_assignments(tenant_id, lower(trim(streamer_uid)));
     `);
 
     const now = Date.now();
@@ -779,8 +785,12 @@ export class DispatchDatabaseService {
 
     const tenantId = Math.max(0, Math.floor(Number((rec as { tenantId?: number }).tenantId) || 0));
     const existing = this.db
-      .prepare(`SELECT id, tenant_id FROM streamer_assignments WHERE lower(streamer_uid) = lower(?) LIMIT 1`)
-      .get(uid) as { id: number; tenant_id: number } | undefined;
+      .prepare(
+        `SELECT id, tenant_id FROM streamer_assignments
+         WHERE tenant_id = ? AND lower(trim(streamer_uid)) = lower(trim(?))
+         LIMIT 1`
+      )
+      .get(tenantId, uid) as { id: number; tenant_id: number } | undefined;
 
     const safeCoins = Math.max(0, Number(rec.coins || 0), Number(rec.todayDiamonds || 0));
     const safeTodayDiamonds = Math.max(0, Number(rec.todayDiamonds ?? safeCoins) || 0);
@@ -838,9 +848,9 @@ export class DispatchDatabaseService {
         ? '公会后台邀请查询通过 (进阶邀请)'
         : '公会后台邀请查询通过 (可邀请)';
 
-    this.db
+    const insertRes = this.db
       .prepare(
-        `INSERT INTO streamer_assignments (
+        `INSERT OR IGNORE INTO streamer_assignments (
            streamer_uid, nickname, region, country, followers, coins,
            today_diamonds, today_earnings, today_revenue,
            sessions_30d, hours_30d, invite_qualification, verify_note, dispatch_status,
@@ -866,30 +876,53 @@ export class DispatchDatabaseService {
         now,
         now
       );
-    return true;
+    return Number(insertRes.changes || 0) > 0;
   }
 
   public syncBatchFromCollectorStore(streamers: StreamerRecord[]): {
     newlyAdded: number;
     totalQualifiedScanned: number;
   } {
+    // 第一层：单批次内存按规范化用户名（去 @、去首尾空格、小写）去重并保留最高指标
+    const dedupMap = new Map<string, StreamerRecord>();
+    for (const s of streamers || []) {
+      const qualified =
+        s.verifyStatus === 'invitable' ||
+        s.verifyStatus === 'advanced_invitable' ||
+        s.isQualifiedLocked;
+      if (!qualified) continue;
+      const key = String(s.displayId || '').trim().replace(/^@/, '').toLowerCase();
+      if (!key) continue;
+      const prev = dedupMap.get(key);
+      if (!prev) {
+        dedupMap.set(key, s);
+      } else {
+        const nextIsAdv =
+          s.verifyStatus === 'advanced_invitable' || prev.verifyStatus === 'advanced_invitable';
+        dedupMap.set(key, {
+          ...prev,
+          ...s,
+          followers: Math.max(Number(prev.followers || 0), Number(s.followers || 0)),
+          coins: Math.max(Number(prev.coins || 0), Number(s.coins || 0)),
+          todayDiamonds: Math.max(Number(prev.todayDiamonds || 0), Number(s.todayDiamonds || 0)),
+          todayEarnings: Math.max(Number(prev.todayEarnings || 0), Number(s.todayEarnings || 0)),
+          todayRevenue: Math.max(Number(prev.todayRevenue || 0), Number(s.todayRevenue || 0)),
+          verifyStatus: nextIsAdv ? 'advanced_invitable' : (s.verifyStatus || prev.verifyStatus),
+        });
+      }
+    }
+
+    const dedupedList = Array.from(dedupMap.values());
     let newlyAdded = 0;
-    let totalQualifiedScanned = 0;
+    const totalQualifiedScanned = dedupedList.length;
     const tx = this.db.transaction((items: StreamerRecord[]) => {
       for (const s of items) {
-        if (
-          s.verifyStatus === 'invitable' ||
-          s.verifyStatus === 'advanced_invitable' ||
-          s.isQualifiedLocked
-        ) {
-          totalQualifiedScanned += 1;
-          if (this.ingestQualifiedStreamer(s)) {
-            newlyAdded += 1;
-          }
+        if (this.ingestQualifiedStreamer(s)) {
+          newlyAdded += 1;
         }
       }
     });
-    tx(streamers);
+    tx(dedupedList);
     return { newlyAdded, totalQualifiedScanned };
   }
 
@@ -1117,8 +1150,17 @@ export class DispatchDatabaseService {
       )
       .all(tenantId) as Array<{ val: string }>;
 
+    const seenUid = new Set<string>();
+    const dedupedItems: PoolStreamerItem[] = [];
+    for (const r of rows) {
+      const k = String(r.streamer_uid || '').trim().replace(/^@/, '').toLowerCase();
+      if (!k || seenUid.has(k)) continue;
+      seenUid.add(k);
+      dedupedItems.push(this.mapAssignmentRow(r));
+    }
+
     return {
-      items: rows.map((r) => this.mapAssignmentRow(r)),
+      items: dedupedItems,
       total,
       page: safePage,
       pageSize,

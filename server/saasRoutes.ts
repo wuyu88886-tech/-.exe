@@ -200,7 +200,7 @@ export function createSaasRouter(options: {
           contactEmail: String(req.body?.contactEmail || ''),
           username: String(req.body?.username || ''),
           password: String(req.body?.password || ''),
-          planId: Number(req.body?.planId),
+          planId: req.body?.planId ? Number(req.body.planId) : undefined,
           startAt: req.body?.startAt ? Number(req.body.startAt) : undefined,
           expireAt: req.body?.expireAt ? Number(req.body.expireAt) : undefined,
           durationMonths: req.body?.durationMonths ? Number(req.body.durationMonths) : undefined,
@@ -310,6 +310,42 @@ export function createSaasRouter(options: {
         Number(req.params.id),
         'ACTIVE',
         String(req.body?.reason || '总后台手动恢复'),
+        admin.id,
+        meta.ipAddress,
+        meta.userAgent
+      );
+      res.json({ ok: true, tenant, serverTimeMs: Date.now() });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+
+  router.post('/admin/tenants/:id/disable', requireSuperAdmin, (req: Request, res: Response) => {
+    try {
+      const admin = (req as AdminReq).adminUser!;
+      const meta = getClientMeta(req);
+      const tenant = saasDb.setTenantStatus(
+        Number(req.params.id),
+        'DISABLED',
+        String(req.body?.reason || '总后台手动禁用'),
+        admin.id,
+        meta.ipAddress,
+        meta.userAgent
+      );
+      res.json({ ok: true, tenant, serverTimeMs: Date.now() });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+
+  router.post('/admin/tenants/:id/enable', requireSuperAdmin, (req: Request, res: Response) => {
+    try {
+      const admin = (req as AdminReq).adminUser!;
+      const meta = getClientMeta(req);
+      const tenant = saasDb.setTenantStatus(
+        Number(req.params.id),
+        'ACTIVE',
+        String(req.body?.reason || '总后台手动启用'),
         admin.id,
         meta.ipAddress,
         meta.userAgent

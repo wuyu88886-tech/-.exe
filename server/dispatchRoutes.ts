@@ -179,8 +179,39 @@ export function createDispatchRouter(options: {
         res.json(result);
       } catch (err) {
         recordLoginFailure(limitKey);
-        res.status(401).json({
-          error: err instanceof Error ? err.message : '登录失败',
+        const msg = err instanceof Error ? err.message : '登录失败';
+        const isUnavailable = msg.includes('禁用') || msg.includes('无权') || msg.includes('请前往');
+        res.status(isUnavailable ? 403 : 401).json({ error: msg });
+      }
+    } catch {
+      res.status(500).json({ error: '登录服务暂时不可用，请稍后重试' });
+    }
+  });
+
+  // 独立总后台管理员登录接口（仅校验 employees 表中的 admin 角色，与子后台 tenants 登录完全分离）
+  router.post('/auth/admin/login', (req: Request, res: Response) => {
+    try {
+      const username = String(req.body?.username || '');
+      const password = String(req.body?.password || '');
+      const limitKey = getLoginLimiterKey(req, `admin:${username}`);
+
+      if (isLoginRateLimited(limitKey)) {
+        res.status(429).json({
+          error: '登录失败次数过多，请 5 分钟后再试',
+        });
+        return;
+      }
+
+      try {
+        const result = dispatchDb.login(username, password, 'admin');
+        loginFailBuckets.delete(limitKey);
+        res.json(result);
+      } catch (err) {
+        recordLoginFailure(limitKey);
+        const msg = err instanceof Error ? err.message : '账号或密码错误';
+        const isForbidden = msg.includes('禁用') || msg.includes('无权');
+        res.status(isForbidden ? 403 : 401).json({
+          error: isForbidden ? msg : '账号或密码错误',
         });
       }
     } catch {

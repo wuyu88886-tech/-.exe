@@ -283,10 +283,17 @@
   };
 
   // ==================== TikLeap 全榜单自动遍历配置与状态机 ====================
+  const TIKLEAP_CHECKPOINT_KEY = 'gl_tikleap_checkpoint_v2';
   const TIKLEAP_TRAVERSAL_CONFIG = {
+    zones: [
+      { zone: 'A', direction: 'forward', leagues: ['A1', 'A2', 'A3'] },
+      { zone: 'B', direction: 'forward', leagues: ['B1', 'B2', 'B3', 'B4', 'B5'] },
+      { zone: 'C', direction: 'reverse', leagues: ['C5', 'C4', 'C3', 'C2', 'C1'] },
+      { zone: 'D', direction: 'reverse', leagues: ['D5', 'D4', 'D3', 'D2', 'D1'] },
+    ],
     leagues: [
       'A1', 'A2', 'A3',
-      'B5', 'B4', 'B3', 'B2', 'B1',
+      'B1', 'B2', 'B3', 'B4', 'B5',
       'C5', 'C4', 'C3', 'C2', 'C1',
       'D5', 'D4', 'D3', 'D2', 'D1',
     ],
@@ -294,18 +301,37 @@
     prevArrowSelectors: 'button[aria-label*="prev" i], button[aria-label*="left" i], button[class*="prev" i], button[class*="left" i], [role="button"]',
     nextArrowSelectors: 'button[aria-label*="next" i], button[aria-label*="right" i], button[class*="next" i], button[class*="right" i], [role="button"]',
     leagueRenderTimeoutMs: 8000,
-    maxScrollRoundsPerLeague: 4,
     maxArrowClicksPerLeague: 12,
-    scrollWaitMs: 950,
+    maxRowStepsPerLeague: 120,
+    maxScrollRetries: 3,
+    rowDelayMinMs: 280,
+    rowDelayMaxMs: 620,
+    scrollWaitMinMs: 650,
+    scrollWaitMaxMs: 1150,
     betweenLeagueMinMs: 700,
     betweenLeagueMaxMs: 1300,
   };
 
+  function buildTraversalPlan() {
+    const plan = [];
+    for (const z of TIKLEAP_TRAVERSAL_CONFIG.zones) {
+      for (const league of z.leagues) {
+        plan.push({ zone: z.zone, direction: z.direction, league });
+      }
+    }
+    return plan;
+  }
+
+  const TIKLEAP_PLAN = buildTraversalPlan();
+
   const tikleapState = {
     running: false,
     paused: false,
+    currentZone: '',
+    currentDirection: 'forward',
     currentLeague: '',
     currentIndex: 0,
+    currentRowIndex: 0,
     completedLeagues: [],
     failedLeagues: [],
     leagueStats: {},
@@ -313,13 +339,60 @@
     lastLog: '',
   };
 
+  function readTikLeapCheckpoint() {
+    try {
+      const raw = hasGmStorage()
+        ? String(GM_getValue(TIKLEAP_CHECKPOINT_KEY, '') || '')
+        : String(window.localStorage ? window.localStorage.getItem(TIKLEAP_CHECKPOINT_KEY) || '' : '');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveTikLeapCheckpoint(patch) {
+    try {
+      const payload = JSON.stringify({
+        currentIndex: patch.currentIndex ?? tikleapState.currentIndex,
+        currentZone: patch.currentZone ?? tikleapState.currentZone,
+        currentLeague: patch.currentLeague ?? tikleapState.currentLeague,
+        currentDirection: patch.currentDirection ?? tikleapState.currentDirection,
+        currentRowIndex: patch.currentRowIndex ?? tikleapState.currentRowIndex,
+        completedLeagues: Array.isArray(patch.completedLeagues) ? patch.completedLeagues : tikleapState.completedLeagues,
+        failedLeagues: Array.isArray(patch.failedLeagues) ? patch.failedLeagues : tikleapState.failedLeagues,
+        collectedCount: tikleapState.dedupMap.size,
+        updatedAt: Date.now(),
+      });
+      if (hasGmStorage()) GM_setValue(TIKLEAP_CHECKPOINT_KEY, payload);
+      else if (window.localStorage) window.localStorage.setItem(TIKLEAP_CHECKPOINT_KEY, payload);
+    } catch {}
+  }
+
+  function clearTikLeapCheckpoint() {
+    try {
+      if (hasGmStorage()) GM_setValue(TIKLEAP_CHECKPOINT_KEY, '');
+      else if (window.localStorage) window.localStorage.removeItem(TIKLEAP_CHECKPOINT_KEY);
+    } catch {}
+  }
+
+  function randomBetween(minMs, maxMs) {
+    const lo = Math.max(50, Math.floor(minMs));
+    const hi = Math.max(lo, Math.floor(maxMs));
+    return lo + Math.floor(Math.random() * (hi - lo + 1));
+  }
+
   function tlLog(msg, level) {
-    tikleapState.lastLog = msg;
+    const zoneTag = tikleapState.currentZone ? '[' + tikleapState.currentZone + '区/' + tikleapState.currentDirection + '] ' : '';
+    const fullMsg = zoneTag + msg;
+    tikleapState.lastLog = fullMsg;
     const prefix = '[金狮TikLeap全榜遍历] ';
-    if (level === 'warn') console.warn(prefix + msg);
-    else if (level === 'error') console.error(prefix + msg);
-    else console.log(prefix + msg);
-    state.lastStatus = msg;
+    if (level === 'warn') console.warn(prefix + fullMsg);
+    else if (level === 'error') console.error(prefix + fullMsg);
+    else console.log(prefix + fullMsg);
+    state.lastStatus = fullMsg;
   }
 
   function tlSleep(ms) {
@@ -394,7 +467,7 @@
     try {
       el.scrollIntoView({ behavior: 'auto', inline: 'center', block: 'nearest' });
     } catch {}
-    await tlSleep(150);
+    await tlSleep(180);
     el.click();
     return true;
   }
@@ -416,15 +489,14 @@
       const revenue = sanitizeMetric(item.todayRevenue || 0);
       const prev = tikleapState.dedupMap.get(key);
       if (!prev) {
-        const merged = {
+        tikleapState.dedupMap.set(key, {
           ...item,
           coins: diamonds,
           todayDiamonds: diamonds,
           todayEarnings: earnings,
           todayRevenue: revenue,
           source: item.source || tag,
-        };
-        tikleapState.dedupMap.set(key, merged);
+        });
         newlyAdded++;
       } else {
         const bestDiamonds = Math.max(prev.todayDiamonds || 0, diamonds);
@@ -436,6 +508,91 @@
       }
     }
     return newlyAdded;
+  }
+
+  function getTikLeapRowElements() {
+    const trRows = Array.from(document.querySelectorAll('table tbody tr')).filter((el) => {
+      if (el.closest && el.closest('#gl-external-bridge-badge')) return false;
+      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      return Boolean(rect && rect.height >= 24 && rect.width > 120);
+    });
+    if (trRows.length > 0) return trRows;
+    return Array.from(document.querySelectorAll('[role="row"], [class*="row" i], [class*="rank" i]')).filter((el) => {
+      if (el.closest && (el.closest('#gl-external-bridge-badge') || el.closest('header, nav'))) return false;
+      const txt = (el.textContent || '').trim();
+      if (!txt || txt.length > 260) return false;
+      if (!/@[a-zA-Z0-9._]{2,40}/.test(txt)) return false;
+      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      return Boolean(rect && rect.height >= 24 && rect.width > 120);
+    });
+  }
+
+  function isRowFullyVisible(el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    const rect = el.getBoundingClientRect();
+    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    return rect.height > 0 && rect.top >= 0 && rect.bottom <= vh;
+  }
+
+  function estimateRowStepHeight(rows) {
+    if (rows && rows.length > 0) {
+      const sample = rows.slice(0, 6).map((el) => (el.getBoundingClientRect ? el.getBoundingClientRect().height : 0)).filter((h) => h >= 24 && h <= 220);
+      if (sample.length > 0) {
+        const avg = sample.reduce((a, b) => a + b, 0) / sample.length;
+        return Math.max(44, Math.min(180, Math.round(avg)));
+      }
+    }
+    return 72;
+  }
+
+  function extractVisibleTikLeapRows(found) {
+    const temp = new Map();
+    extractTikLeapRows(temp);
+    // 严格核验：只有完全处于视口内（不被顶部/底部遮挡）的主播行才记入当前步提取结果
+    const rowEls = getTikLeapRowElements();
+    if (rowEls.length === 0) {
+      for (const [k, v] of temp.entries()) {
+        if (!found.has(k)) found.set(k, v);
+      }
+      return;
+    }
+    const visibleHandles = new Set();
+    for (const el of rowEls) {
+      if (!isRowFullyVisible(el)) continue;
+      const links = el.querySelectorAll('a[href*="/@"], a[href*="/profile/"], a[href*="tiktok.com/@"]');
+      links.forEach((a) => {
+        const href = a.getAttribute('href') || '';
+        const hm = href.match(/\/@([a-zA-Z0-9._]{2,40})/) || href.match(/\/profile\/([a-zA-Z0-9._]{2,40})/);
+        if (hm && hm[1]) visibleHandles.add(hm[1].toLowerCase());
+      });
+      const txt = (el.textContent || '');
+      const matches = txt.match(/@([a-zA-Z0-9._]{2,40})/g) || [];
+      matches.forEach((m) => visibleHandles.add(m.slice(1).toLowerCase()));
+    }
+    for (const [k, v] of temp.entries()) {
+      if (visibleHandles.size === 0 || visibleHandles.has(k)) {
+        const prev = found.get(k);
+        if (!prev) {
+          found.set(k, v);
+        } else {
+          found.set(k, {
+            ...prev,
+            ...v,
+            coins: Math.max(prev.coins || 0, v.coins || 0),
+            todayDiamonds: Math.max(prev.todayDiamonds || 0, v.todayDiamonds || 0),
+            todayEarnings: Math.max(prev.todayEarnings || 0, v.todayEarnings || 0),
+            todayRevenue: Math.max(prev.todayRevenue || 0, v.todayRevenue || 0),
+          });
+        }
+      }
+    }
+  }
+
+  function getMaxScrollTop() {
+    const docEl = document.documentElement || document.body;
+    const scrollHeight = Math.max(docEl ? docEl.scrollHeight : 0, document.body ? document.body.scrollHeight : 0);
+    const vh = window.innerHeight || (docEl ? docEl.clientHeight : 800);
+    return Math.max(0, scrollHeight - vh);
   }
 
   async function waitForTikLeapRender(leagueCode) {
@@ -457,91 +614,194 @@
     }
   }
 
-  async function startTikLeapAllLeagues() {
+  async function collectSingleLeagueRowByRow(league, direction) {
+    const leagueFound = new Map();
+    const isReverse = direction === 'reverse';
+    const maxYInit = getMaxScrollTop();
+
+    // 显式方向切换定位：正向(A/B区)从顶部开始，反向(C/D区)先定位到底部再向上逐行滑动
+    try {
+      window.scrollTo({ top: isReverse ? maxYInit : 0, behavior: 'auto' });
+    } catch {
+      try { window.scrollTo(0, isReverse ? maxYInit : 0); } catch {}
+    }
+    await tlSleep(randomBetween(450, 750));
+
+    let retryCount = 0;
+    let lastCount = 0;
+    let lastScrollY = window.scrollY || 0;
+
+    for (let step = 0; step < TIKLEAP_TRAVERSAL_CONFIG.maxRowStepsPerLeague; step++) {
+      if (!tikleapState.running || state.queueFrozen) break;
+      await waitWhileTikLeapPaused();
+      if (!tikleapState.running) break;
+
+      tikleapState.currentRowIndex = step + 1;
+      const rows = getTikLeapRowElements();
+      const stepPx = estimateRowStepHeight(rows);
+
+      // 仅提取完全可见行
+      extractVisibleTikLeapRows(leagueFound);
+      saveTikLeapCheckpoint({ currentRowIndex: tikleapState.currentRowIndex });
+
+      const currCount = leagueFound.size;
+      const maxY = getMaxScrollTop();
+      const currY = window.scrollY || 0;
+      const atBoundary = isReverse ? currY <= 2 : currY >= Math.max(0, maxY - 2);
+
+      if (atBoundary) {
+        // 到达分区起/终点后停止继续滑动，避免无效越界滚动
+        tlLog('榜单 ' + league + ' 已到达' + (isReverse ? '顶部终点' : '底部终点') + '（行步数 ' + (step + 1) + '，提取 ' + currCount + ' 条）');
+        break;
+      }
+
+      const delta = isReverse ? -stepPx : stepPx;
+      try {
+        window.scrollBy({ top: delta, behavior: 'auto' });
+      } catch {
+        try { window.scrollBy(0, delta); } catch {}
+      }
+      await tlSleep(randomBetween(TIKLEAP_TRAVERSAL_CONFIG.scrollWaitMinMs, TIKLEAP_TRAVERSAL_CONFIG.scrollWaitMaxMs));
+
+      const afterY = window.scrollY || 0;
+      extractVisibleTikLeapRows(leagueFound);
+      const afterCount = leagueFound.size;
+      const moved = Math.abs(afterY - lastScrollY) > 4;
+
+      if (afterCount > lastCount || moved) {
+        retryCount = 0;
+        lastCount = afterCount;
+        lastScrollY = afterY;
+      } else {
+        retryCount += 1;
+        if (retryCount >= TIKLEAP_TRAVERSAL_CONFIG.maxScrollRetries) {
+          tlLog(
+            '榜单 ' + league + ' 第 ' + (step + 1) + ' 行连续 ' + retryCount + ' 次滑动无新数据，记录日志并切换下一榜单',
+            'warn'
+          );
+          break;
+        }
+        await tlSleep(randomBetween(TIKLEAP_TRAVERSAL_CONFIG.rowDelayMinMs, TIKLEAP_TRAVERSAL_CONFIG.rowDelayMaxMs));
+      }
+
+      await tlSleep(randomBetween(TIKLEAP_TRAVERSAL_CONFIG.rowDelayMinMs, TIKLEAP_TRAVERSAL_CONFIG.rowDelayMaxMs));
+    }
+
+    return leagueFound;
+  }
+
+  async function startTikLeapAllLeagues(opts) {
     if (!isTikLeap) return;
+    const mode = opts && opts.mode ? opts.mode : 'auto';
     if (tikleapState.running) {
       tikleapState.paused = false;
       tlLog('已恢复遍历榜单 ' + (tikleapState.currentLeague || ''));
       renderBadge();
       return;
     }
+
+    let startIdx = 0;
+    let prevCompleted = [];
+    let prevFailed = [];
+    if (mode === 'restart') {
+      clearTikLeapCheckpoint();
+      tikleapState.dedupMap.clear();
+    } else if (mode === 'resume') {
+      const ck = readTikLeapCheckpoint();
+      if (ck && Number.isInteger(ck.currentIndex) && ck.currentIndex >= 0 && ck.currentIndex < TIKLEAP_PLAN.length) {
+        startIdx = ck.currentIndex;
+        prevCompleted = Array.isArray(ck.completedLeagues) ? ck.completedLeagues : [];
+        prevFailed = Array.isArray(ck.failedLeagues) ? ck.failedLeagues : [];
+      }
+    }
+
     tikleapState.running = true;
     tikleapState.paused = false;
-    tikleapState.currentIndex = 0;
-    tikleapState.completedLeagues = [];
-    tikleapState.failedLeagues = [];
+    tikleapState.currentIndex = startIdx;
+    tikleapState.currentRowIndex = 0;
+    tikleapState.completedLeagues = prevCompleted;
+    tikleapState.failedLeagues = prevFailed;
     tikleapState.leagueStats = {};
-    tlLog('开始自动遍历全部 18 个榜单 (A1~A3, B5~B1, C5~C1, D5~D1)...');
+
+    tlLog(
+      (startIdx > 0 ? '从断点 ' + TIKLEAP_PLAN[startIdx].league + ' 续跑' : '从 A1 启动全榜遍历') +
+        '（顺序：A1→A3 正向 · B1→B5 正向 · C5→C1 反向 · D5→D1 反向）'
+    );
     renderBadge();
 
     try {
-      for (let idx = 0; idx < TIKLEAP_TRAVERSAL_CONFIG.leagues.length; idx++) {
+      let prevZone = startIdx > 0 ? TIKLEAP_PLAN[startIdx - 1].zone : '';
+      let prevDirection = startIdx > 0 ? TIKLEAP_PLAN[startIdx - 1].direction : 'forward';
+
+      for (let idx = startIdx; idx < TIKLEAP_PLAN.length; idx++) {
         if (!tikleapState.running || state.queueFrozen) break;
         await waitWhileTikLeapPaused();
         if (!tikleapState.running) break;
 
-        const league = TIKLEAP_TRAVERSAL_CONFIG.leagues[idx];
-        tikleapState.currentIndex = idx + 1;
+        const step = TIKLEAP_PLAN[idx];
+        const { zone, direction, league } = step;
+
+        if (prevZone && prevZone !== zone && prevDirection !== direction) {
+          tlLog('分区切换 ' + prevZone + '→' + zone + '：滑动方向切换为 ' + (direction === 'reverse' ? '反向（底部→顶部）' : '正向（顶部→底部）'));
+        }
+        prevZone = zone;
+        prevDirection = direction;
+
+        tikleapState.currentIndex = idx;
+        tikleapState.currentZone = zone;
+        tikleapState.currentDirection = direction;
         tikleapState.currentLeague = league;
-        tlLog('[' + (idx + 1) + '/' + TIKLEAP_TRAVERSAL_CONFIG.leagues.length + '] 正在切换榜单 ' + league + ' ...');
+        tikleapState.currentRowIndex = 0;
+        saveTikLeapCheckpoint({ currentIndex: idx, currentZone: zone, currentLeague: league, currentDirection: direction, currentRowIndex: 0 });
+        tlLog('[' + (idx + 1) + '/' + TIKLEAP_PLAN.length + '] 正在切换榜单 ' + league + ' ...');
         renderBadge();
 
         try {
           const selected = await revealAndSelectLeague(league);
           if (!selected) {
-            tikleapState.failedLeagues.push(league);
+            if (!tikleapState.failedLeagues.includes(league)) tikleapState.failedLeagues.push(league);
             tlLog('未找到榜单按钮 ' + league + '，已跳过并继续下一榜单', 'warn');
+            saveTikLeapCheckpoint({ currentIndex: idx + 1 });
             renderBadge();
             continue;
           }
 
-          await tlSleep(650);
+          await tlSleep(randomBetween(550, 850));
           await waitForTikLeapRender(league);
 
-          const leagueFound = new Map();
-          for (let sRound = 0; sRound < TIKLEAP_TRAVERSAL_CONFIG.maxScrollRoundsPerLeague; sRound++) {
-            if (!tikleapState.running || state.queueFrozen) break;
-            await waitWhileTikLeapPaused();
-            extractTikLeapRows(leagueFound);
-            try {
-              window.scrollBy(0, Math.max(500, Math.floor(window.innerHeight * 0.85)));
-            } catch {}
-            await tlSleep(TIKLEAP_TRAVERSAL_CONFIG.scrollWaitMs);
-          }
-          extractTikLeapRows(leagueFound);
-          try {
-            window.scrollTo(0, 0);
-          } catch {}
-
+          const leagueFound = await collectSingleLeagueRowByRow(league, direction);
+          // 统一按规范化用户名去重并带上榜单来源标签
           const rows = Array.from(leagueFound.values()).map((r) => ({
             ...r,
             source: 'TikLeap · ' + league,
           }));
           const newlyAdded = mergeTikLeapDedup(rows, league);
           tikleapState.leagueStats[league] = { total: rows.length, newlyAdded };
-          tikleapState.completedLeagues.push(league);
+          if (!tikleapState.completedLeagues.includes(league)) tikleapState.completedLeagues.push(league);
           if (rows.length > 0) {
             flushLiveItems(rows);
           }
+          saveTikLeapCheckpoint({ currentIndex: idx + 1, currentRowIndex: 0 });
           tlLog('完成榜单 ' + league + '：提取 ' + rows.length + ' 条（新增去重 ' + newlyAdded + '，累计 ' + tikleapState.dedupMap.size + '）');
           renderBadge();
         } catch (err) {
-          tikleapState.failedLeagues.push(league);
+          if (!tikleapState.failedLeagues.includes(league)) tikleapState.failedLeagues.push(league);
           tlLog('榜单 ' + league + ' 抓取异常，已跳过：' + (err && err.message ? err.message : String(err)), 'error');
+          saveTikLeapCheckpoint({ currentIndex: idx + 1 });
           renderBadge();
         }
 
-        const waitMs =
-          TIKLEAP_TRAVERSAL_CONFIG.betweenLeagueMinMs +
-          Math.floor(Math.random() * (TIKLEAP_TRAVERSAL_CONFIG.betweenLeagueMaxMs - TIKLEAP_TRAVERSAL_CONFIG.betweenLeagueMinMs));
-        await tlSleep(waitMs);
+        await tlSleep(randomBetween(TIKLEAP_TRAVERSAL_CONFIG.betweenLeagueMinMs, TIKLEAP_TRAVERSAL_CONFIG.betweenLeagueMaxMs));
       }
 
       if (tikleapState.running) {
+        clearTikLeapCheckpoint();
         tlLog(
-          '全榜遍历完成：成功 ' +
+          '全榜遍历完成（已到达 D1 终点）：成功 ' +
             tikleapState.completedLeagues.length +
-            '/18，跳过 ' +
+            '/' +
+            TIKLEAP_PLAN.length +
+            '，跳过 ' +
             tikleapState.failedLeagues.length +
             '，去重累计 ' +
             tikleapState.dedupMap.size +
@@ -559,19 +819,24 @@
   function toggleTikLeapPause() {
     if (!tikleapState.running) return;
     tikleapState.paused = !tikleapState.paused;
-    tlLog(tikleapState.paused ? '已暂停遍历（当前榜单 ' + tikleapState.currentLeague + '）' : '已继续遍历榜单 ' + tikleapState.currentLeague);
+    saveTikLeapCheckpoint({ currentIndex: tikleapState.currentIndex, currentRowIndex: tikleapState.currentRowIndex });
+    tlLog(tikleapState.paused ? '已暂停遍历（当前榜单 ' + tikleapState.currentLeague + '，断点已保存）' : '已继续遍历榜单 ' + tikleapState.currentLeague);
     renderBadge();
   }
 
   pageWin.startTikLeapAllLeagues = startTikLeapAllLeagues;
+  pageWin.resumeTikLeapFromCheckpoint = () => startTikLeapAllLeagues({ mode: 'resume' });
+  pageWin.restartTikLeapFromA1 = () => startTikLeapAllLeagues({ mode: 'restart' });
   pageWin.pauseTikLeapAllLeagues = () => {
     tikleapState.paused = true;
+    saveTikLeapCheckpoint({ currentIndex: tikleapState.currentIndex, currentRowIndex: tikleapState.currentRowIndex });
     renderBadge();
   };
   pageWin.stopTikLeapAllLeagues = () => {
     tikleapState.running = false;
     tikleapState.paused = false;
-    tlLog('已手动停止全榜遍历');
+    saveTikLeapCheckpoint({ currentIndex: tikleapState.currentIndex, currentRowIndex: tikleapState.currentRowIndex });
+    tlLog('已手动停止全榜遍历（断点已保留，可继续续跑）');
     renderBadge();
   };
 
@@ -2557,20 +2822,6 @@
         ? '#f87171'
         : '#fbbf24';
 
-    const controlButtons = isBackstage
-      ? (autoState.stopped || autoState.pausedForCaptcha
-          ? '<button id="gl-btn-resume" style="flex:1;background:#059669;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">' +
-            (autoState.pausedForCaptcha ? '人工已处理·继续' : '恢复自动邀请') +
-            '</button>'
-          : '<button id="gl-btn-stop" style="flex:1;background:#dc2626;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">终止 (stopAutoInvite)</button>')
-      : isTikLeap
-      ? (tikleapState.running
-          ? '<button id="gl-btn-tl-pause" style="flex:1;background:#0284c7;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">' +
-            (tikleapState.paused ? '继续遍历' : '暂停遍历') +
-            '</button><button id="gl-btn-tl-stop" style="background:#dc2626;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">停止</button>'
-          : '<button id="gl-btn-tl-all" style="flex:1;background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">全榜遍历(18)</button><button id="gl-btn-sync" style="background:#334155;color:#f8fafc;border:0;padding:4px 8px;font-size:11px;cursor:pointer;">抓当前页</button>')
-      : '<button id="gl-btn-sync" style="flex:1;background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">抓取当前页面</button>';
-
     const escBadgeHtml = (s) =>
       String(s || '')
         .replace(/&/g, '&amp;')
@@ -2578,6 +2829,33 @@
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
+
+    const controlButtons = isBackstage
+      ? (autoState.stopped || autoState.pausedForCaptcha
+          ? '<button id="gl-btn-resume" style="flex:1;background:#059669;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">' +
+            (autoState.pausedForCaptcha ? '人工已处理·继续' : '恢复自动邀请') +
+            '</button>'
+          : '<button id="gl-btn-stop" style="flex:1;background:#dc2626;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">终止 (stopAutoInvite)</button>')
+      : isTikLeap
+      ? (() => {
+          const ck = readTikLeapCheckpoint();
+          if (tikleapState.running) {
+            return (
+              '<button id="gl-btn-tl-pause" style="flex:1;background:#0284c7;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">' +
+              (tikleapState.paused ? '继续遍历' : '暂停遍历') +
+              '</button><button id="gl-btn-tl-stop" style="background:#dc2626;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">停止</button>'
+            );
+          }
+          if (ck && ck.currentLeague && ck.currentIndex > 0 && ck.currentIndex < TIKLEAP_PLAN.length) {
+            return (
+              '<button id="gl-btn-tl-resume" style="flex:1;background:#10b981;color:#fff;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">续跑(' +
+              escBadgeHtml(ck.currentLeague) +
+              ')</button><button id="gl-btn-tl-restart" style="background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">从A1重来</button>'
+            );
+          }
+          return '<button id="gl-btn-tl-all" style="flex:1;background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">全榜遍历(18)</button><button id="gl-btn-sync" style="background:#334155;color:#f8fafc;border:0;padding:4px 8px;font-size:11px;cursor:pointer;">抓当前页</button>';
+        })()
+      : '<button id="gl-btn-sync" style="flex:1;background:#d4af37;color:#0f172a;border:0;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">抓取当前页面</button>';
 
     badgeEl.innerHTML =
       '<div style="display:flex;justify-content:space-between;align-items:center;font-weight:700;">' +
@@ -2588,13 +2866,14 @@
       (isBackstage
         ? '<div style="font-size:11px;color:#f6e090;">阶段: ' + escBadgeHtml(autoState.phase) + ' · 批次 ' + autoState.loopCount + '</div>'
         : isTikLeap
-        ? '<div style="font-size:11px;color:#f6e090;">榜单: ' +
+        ? '<div style="font-size:11px;color:#f6e090;">' +
+          (tikleapState.currentZone ? escBadgeHtml(tikleapState.currentZone + '区(' + (tikleapState.currentDirection === 'reverse' ? '反向' : '正向') + ') ') : '') +
+          '榜单: ' +
           escBadgeHtml(tikleapState.currentLeague || '待启动') +
+          (tikleapState.currentRowIndex > 0 ? ' · 行#' + tikleapState.currentRowIndex : '') +
           ' · 完成 ' +
           tikleapState.completedLeagues.length +
-          '/18 · 跳过 ' +
-          tikleapState.failedLeagues.length +
-          ' · 去重 ' +
+          '/18 · 去重 ' +
           tikleapState.dedupMap.size +
           '</div>'
         : '') +
@@ -2615,7 +2894,15 @@
     }
     const tlAllBtn = badgeEl.querySelector('#gl-btn-tl-all');
     if (tlAllBtn) {
-      tlAllBtn.onclick = () => { void startTikLeapAllLeagues(); };
+      tlAllBtn.onclick = () => { void startTikLeapAllLeagues({ mode: 'restart' }); };
+    }
+    const tlResumeBtn = badgeEl.querySelector('#gl-btn-tl-resume');
+    if (tlResumeBtn) {
+      tlResumeBtn.onclick = () => { void startTikLeapAllLeagues({ mode: 'resume' }); };
+    }
+    const tlRestartBtn = badgeEl.querySelector('#gl-btn-tl-restart');
+    if (tlRestartBtn) {
+      tlRestartBtn.onclick = () => { void startTikLeapAllLeagues({ mode: 'restart' }); };
     }
     const tlPauseBtn = badgeEl.querySelector('#gl-btn-tl-pause');
     if (tlPauseBtn) {

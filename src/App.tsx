@@ -3,7 +3,6 @@ import {
   Menu,
   Compass,
   Database,
-  Share2,
   ShieldCheck,
   Download,
   LogOut,
@@ -23,7 +22,6 @@ import { WorkbenchView } from './components/WorkbenchView';
 import { CollectedStreamersView } from './components/CollectedStreamersView';
 import { InstallerCenterView } from './components/InstallerCenterView';
 import { AdminLoginView } from './components/AdminLoginView';
-import { AdminDispatchView } from './components/AdminDispatchView';
 import { StaffMobilePortal } from './components/StaffMobilePortal';
 import { SaasAdminView } from './components/SaasAdminView';
 import { TenantPortalView } from './components/TenantPortalView';
@@ -37,15 +35,13 @@ const SIDEBAR_NAV_ITEMS: Array<{
 }> = [
   { id: 'workbench', label: '外置采集台', icon: Compass },
   { id: 'streamers', label: '主播筛选库', icon: Database },
-  { id: 'dispatch', label: '分配控制台', icon: Share2 },
-  { id: 'saas', label: '授权订阅', icon: ShieldCheck },
+  { id: 'saas', label: '子账户管理', icon: ShieldCheck },
 ];
 
 const HEADER_NAV_ITEMS: Array<{ id: NavTabId; label: string }> = [
   { id: 'workbench', label: '外置采集台' },
   { id: 'streamers', label: '主播筛选库' },
-  { id: 'dispatch', label: '分配控制台' },
-  { id: 'saas', label: '授权订阅' },
+  { id: 'saas', label: '子账户管理' },
 ];
 
 function detectInitialPortalMode(): 'admin' | 'staff' | 'tenant' | 'installer_public' {
@@ -79,8 +75,8 @@ export default function App() {
     () => detectInitialPortalMode() === 'admin'
   );
 
-  // Streamlined Workbench state
-  const [activeTab, setActiveTab] = useState<NavTabId>('workbench');
+  // Streamlined Workbench state（总后台默认仅进入子账户管理）
+  const [activeTab, setActiveTab] = useState<NavTabId>('saas');
   const isOnline = useOnlineStatus();
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const [isCollecting, setIsCollecting] = useState(false);
@@ -198,6 +194,7 @@ export default function App() {
         }
         if (!cancelled) {
           setAdminUser(data.user as AuthUser);
+          setActiveTab('saas');
         }
       } catch {
         // Network error / offline: preserve saved adminToken so login is not wiped
@@ -264,20 +261,20 @@ export default function App() {
   }, [adminUser, portalMode]);
 
   useEffect(() => {
-    if (adminUser && portalMode === 'admin') {
+    if (adminUser && portalMode === 'admin' && appEdition === 'collector') {
       void fetchSummary();
     }
-  }, [adminUser, portalMode, fetchSummary]);
+  }, [adminUser, portalMode, appEdition, fetchSummary]);
 
-  // Lightweight summary polling: 3s while collecting, 12s when idle
+  // Lightweight summary polling: only for collector edition
   useEffect(() => {
-    if (!adminUser || portalMode !== 'admin') return;
+    if (!adminUser || portalMode !== 'admin' || appEdition !== 'collector') return;
     const intervalMs = isCollecting || verifyQueueLength > 0 ? 3000 : 12000;
     const timer = setInterval(() => {
       void fetchSummary();
     }, intervalMs);
     return () => clearInterval(timer);
-  }, [adminUser, portalMode, isCollecting, verifyQueueLength, fetchSummary]);
+  }, [adminUser, portalMode, appEdition, isCollecting, verifyQueueLength, fetchSummary]);
 
   const handleAdminLogout = async () => {
     const token = getAdminToken();
@@ -327,9 +324,10 @@ export default function App() {
     [notify, fetchSummary]
   );
 
-  // Auto-probe PC browser proxy location once after admin session loads if unverified
+  // Auto-probe PC browser proxy location only in standalone collector edition
   useEffect(() => {
     if (
+      appEdition === 'collector' &&
       !autoProbedOnce &&
       adminUser &&
       portalMode === 'admin' &&
@@ -339,7 +337,7 @@ export default function App() {
       setAutoProbedOnce(true);
       void handleDetectPcLocation(true);
     }
-  }, [autoProbedOnce, adminUser, portalMode, config, handleDetectPcLocation]);
+  }, [appEdition, autoProbedOnce, adminUser, portalMode, config, handleDetectPcLocation]);
 
   const handleVerifyBatch = async (ids: string[]) => {
     const res = await apiFetch('/api/verify', {
@@ -565,39 +563,40 @@ export default function App() {
     );
   }
 
-  if (!config || !stats) {
+  if (appEdition === 'collector' && (!config || !stats)) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#f7f8fa] text-xs text-slate-500">
-        正在加载工作台...
+        正在加载采集工作台...
       </div>
     );
   }
 
-  const visibleSidebarItems =
-    appEdition === 'collector'
-      ? SIDEBAR_NAV_ITEMS.filter((item) => item.id !== 'dispatch' && item.id !== 'saas')
-      : SIDEBAR_NAV_ITEMS;
+  const isMasterMode = appEdition === 'master';
+  const visibleSidebarItems = isMasterMode
+    ? SIDEBAR_NAV_ITEMS.filter((item) => item.id === 'saas')
+    : SIDEBAR_NAV_ITEMS.filter((item) => item.id !== 'saas');
+
+  const visibleHeaderItems = isMasterMode
+    ? HEADER_NAV_ITEMS.filter((item) => item.id === 'saas')
+    : HEADER_NAV_ITEMS.filter((item) => item.id !== 'saas');
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f7f8fa] text-slate-900">
       {/* 精简顶部导航栏 (三区布局) */}
       <header className="h-14 flex items-center justify-between gap-8 px-5 bg-white border-b border-slate-200 shrink-0">
         <a
-          href="#workbench"
+          href={isMasterMode ? '#saas' : '#workbench'}
           onClick={(e) => {
             e.preventDefault();
-            setActiveTab('workbench');
+            setActiveTab(isMasterMode ? 'saas' : 'workbench');
           }}
           className="text-sm font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
         >
-          金狮优选传媒
+          {isMasterMode ? '金狮优选传媒 · 总后台' : '金狮优选传媒 · 采集端'}
         </a>
 
         <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-500">
-          {(appEdition === 'collector'
-            ? HEADER_NAV_ITEMS.filter((item) => item.id !== 'dispatch' && item.id !== 'saas')
-            : HEADER_NAV_ITEMS
-          ).map((item) => {
+          {visibleHeaderItems.map((item) => {
             const isActive = activeTab === item.id;
             return (
               <button
@@ -617,17 +616,27 @@ export default function App() {
         </nav>
 
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleToggleCollecting}
-            className={`px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              isCollecting
-                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                : 'bg-slate-900 text-white hover:bg-slate-800'
-            }`}
-          >
-            {isCollecting ? '采集中 · 暂停' : '启动采集'}
-          </button>
+          {isMasterMode ? (
+            <button
+              type="button"
+              onClick={handleAdminLogout}
+              className="px-4 py-1.5 text-xs font-medium rounded-md border border-slate-200 text-slate-700 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              退出登录
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleToggleCollecting}
+              className={`px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isCollecting
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                  : 'bg-slate-900 text-white hover:bg-slate-800'
+              }`}
+            >
+              {isCollecting ? '采集中 · 暂停' : '启动采集'}
+            </button>
+          )}
         </div>
       </header>
 
@@ -674,49 +683,53 @@ export default function App() {
             })}
           </nav>
 
-          {/* 底部个人资料、安装包与退出登录 */}
+          {/* 底部操作（总后台仅保留退出登录，移除所有业务入口） */}
           <div className="border-t border-slate-200/80 p-2 space-y-0.5">
-            <button
-              type="button"
-              onClick={() => setActiveTab('profile')}
-              title={!sidebarExpanded ? `个人资料 (${adminUser.displayName})` : undefined}
-              className={`w-full h-10 px-2 rounded-md flex items-center gap-2.5 text-xs transition-colors cursor-pointer whitespace-nowrap ${
-                activeTab === 'profile'
-                  ? 'bg-slate-900 text-white font-medium'
-                  : 'text-slate-700 hover:bg-slate-200/60 hover:text-slate-900'
-              }`}
-            >
-              <span className="w-6 h-6 rounded-full overflow-hidden bg-slate-200 border border-slate-300/70 flex items-center justify-center shrink-0 text-[11px] font-semibold text-slate-600">
-                {adminUser.avatarUrl ? (
-                  <img
-                    src={adminUser.avatarUrl}
-                    alt={adminUser.displayName}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  (adminUser.displayName || adminUser.username || 'U').slice(0, 1).toUpperCase()
-                )}
-              </span>
-              {sidebarExpanded && (
-                <span className="truncate">{adminUser.displayName || adminUser.username}</span>
-              )}
-            </button>
+            {!isMasterMode && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('profile')}
+                  title={!sidebarExpanded ? `个人资料 (${adminUser.displayName})` : undefined}
+                  className={`w-full h-10 px-2 rounded-md flex items-center gap-2.5 text-xs transition-colors cursor-pointer whitespace-nowrap ${
+                    activeTab === 'profile'
+                      ? 'bg-slate-900 text-white font-medium'
+                      : 'text-slate-700 hover:bg-slate-200/60 hover:text-slate-900'
+                  }`}
+                >
+                  <span className="w-6 h-6 rounded-full overflow-hidden bg-slate-200 border border-slate-300/70 flex items-center justify-center shrink-0 text-[11px] font-semibold text-slate-600">
+                    {adminUser.avatarUrl ? (
+                      <img
+                        src={adminUser.avatarUrl}
+                        alt={adminUser.displayName}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      (adminUser.displayName || adminUser.username || 'U').slice(0, 1).toUpperCase()
+                    )}
+                  </span>
+                  {sidebarExpanded && (
+                    <span className="truncate">{adminUser.displayName || adminUser.username}</span>
+                  )}
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('installer')}
-              title={!sidebarExpanded ? '软件安装包' : undefined}
-              className={`w-full h-9 px-2.5 rounded-md flex items-center gap-2.5 text-xs transition-colors cursor-pointer whitespace-nowrap ${
-                activeTab === 'installer'
-                  ? 'bg-slate-900 text-white font-medium'
-                  : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900'
-              }`}
-            >
-              <Download className={`w-4 h-4 shrink-0 ${activeTab === 'installer' ? 'text-white' : 'text-slate-500'}`} />
-              {sidebarExpanded && <span className="truncate">软件安装包</span>}
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('installer')}
+                  title={!sidebarExpanded ? '软件安装包' : undefined}
+                  className={`w-full h-9 px-2.5 rounded-md flex items-center gap-2.5 text-xs transition-colors cursor-pointer whitespace-nowrap ${
+                    activeTab === 'installer'
+                      ? 'bg-slate-900 text-white font-medium'
+                      : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900'
+                  }`}
+                >
+                  <Download className={`w-4 h-4 shrink-0 ${activeTab === 'installer' ? 'text-white' : 'text-slate-500'}`} />
+                  {sidebarExpanded && <span className="truncate">软件安装包</span>}
+                </button>
+              </>
+            )}
 
-            {appEdition === 'master' && (
+            {isMasterMode && (
               <button
                 type="button"
                 onClick={handleAdminLogout}
@@ -731,7 +744,7 @@ export default function App() {
         </aside>
 
         <main className="flex-1 min-w-0 overflow-y-auto bg-[#f7f8fa]">
-          {activeTab === 'workbench' && (
+          {!isMasterMode && activeTab === 'workbench' && config && (
             <WorkbenchView
               config={config}
               totalStreamersCount={totalStreamersCount}
@@ -742,7 +755,7 @@ export default function App() {
               isCollecting={isCollecting}
               externalBridge={externalBridge}
               probingProxy={probingProxy}
-              isMasterEdition={appEdition === 'master'}
+              isMasterEdition={false}
               onToggleCollecting={handleToggleCollecting}
               onDetectPcLocation={() => handleDetectPcLocation(false)}
               onUpdateMinCoins={handleUpdateMinCoins}
@@ -753,7 +766,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'streamers' && (
+          {!isMasterMode && activeTab === 'streamers' && (
             <CollectedStreamersView
               totalStreamersHint={totalStreamersCount}
               verifyQueueLength={verifyQueueLength}
@@ -764,32 +777,24 @@ export default function App() {
             />
           )}
 
-          {appEdition === 'master' && activeTab === 'dispatch' && (
-            <AdminDispatchView
-              currentAdmin={adminUser}
-              onNotify={notify}
-              onOpenStaffPortalPreview={() => switchPortalMode('staff')}
-            />
-          )}
-
-          {appEdition === 'master' && activeTab === 'saas' && (
+          {isMasterMode && (
             <SaasAdminView
               onNotify={notify}
               onOpenTenantPortal={() => switchPortalMode('tenant')}
             />
           )}
 
-          {activeTab === 'installer' && (
+          {!isMasterMode && activeTab === 'installer' && config && (
             <InstallerCenterView
               installedVersion={config.installedVersion}
               onNotify={notify}
             />
           )}
 
-          {activeTab === 'profile' && (
+          {!isMasterMode && activeTab === 'profile' && (
             <ProfileView
               user={adminUser}
-              isMasterEdition={appEdition === 'master'}
+              isMasterEdition={false}
               onUserUpdated={(next) => setAdminUser(next)}
               onNotify={notify}
             />
